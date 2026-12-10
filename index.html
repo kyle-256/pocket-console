@@ -72,7 +72,7 @@ function loginView(err) {
     localStorage.setItem("pc_token", $("#tok").value.trim()); main(); };
 }
 let lastCount = -1, sending = false, view = "chat", lastAll = "";
-const ARCH = [14, 13, 12, 11, 10, 9];
+const ARCH = [20, 19, 18, 17, 16, 15];
 async function refreshAll() {
   const parts = await Promise.all(ARCH.map(n => api(`/issues/${n}`).then(i => { try { return JSON.parse(i.body || "[]"); } catch (e) { return []; } })));
   const all = [].concat(...parts), sig = all.length + "|" + (all.length ? all[all.length-1].t + all[all.length-1].x.length : "");
