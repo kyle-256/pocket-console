@@ -1,0 +1,636 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b0d12">
+<meta name="referrer" content="no-referrer">
+<title>K3 Console</title>
+<style>
+:root {
+  --bg:#0b0d12; --s1:#121620; --s2:#181d29; --s3:#202636; --bd:#262d3d; --fg:#e8ebf2; --dim:#8b94a7; --dim2:#5d6679;
+  --ac:#4f8cff; --ac2:#3a6fd8; --ok:#22c55e; --bad:#ef4444; --warn:#f59e0b; --run:#38bdf8; --vio:#a78bfa;
+  --r:12px; --mono: ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+}
+* { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+html, body { margin:0; height:100%; background:var(--bg); color:var(--fg);
+  font:15px/1.55 -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Segoe UI", sans-serif; }
+a { color:var(--ac); text-decoration:none; } a:hover { text-decoration:underline; }
+button { font:inherit; color:inherit; cursor:pointer; }
+#app { height:100%; display:flex; flex-direction:column; }
+/* top bar */
+.top { display:flex; align-items:center; gap:10px; padding:10px 14px; padding-top:calc(10px + env(safe-area-inset-top));
+  background:rgba(11,13,18,.92); backdrop-filter:blur(8px); border-bottom:1px solid var(--bd); position:sticky; top:0; z-index:5; }
+.top .logo { font-weight:700; letter-spacing:.3px; }
+.top .logo span { color:var(--ac); }
+.top .sp { flex:1; }
+.dot { width:8px; height:8px; border-radius:50%; background:var(--dim2); display:inline-block; }
+.dot.ok { background:var(--ok); box-shadow:0 0 0 3px rgba(34,197,94,.15); } .dot.bad { background:var(--bad); } .dot.busy { background:var(--warn); }
+.sync { font-size:12px; color:var(--dim); display:flex; align-items:center; gap:6px; }
+.ib { background:transparent; border:1px solid var(--bd); border-radius:9px; padding:5px 9px; color:var(--dim); font-size:13px; }
+.ib:hover { color:var(--fg); border-color:#3a4458; }
+/* layout */
+.body { flex:1; display:flex; min-height:0; }
+.rail { display:none; }
+.view { flex:1; min-width:0; display:flex; flex-direction:column; min-height:0; }
+.tabs { display:flex; border-top:1px solid var(--bd); background:var(--s1); padding-bottom:env(safe-area-inset-bottom); }
+.tabs button { flex:1; background:none; border:0; padding:9px 0 8px; color:var(--dim); font-size:12px; display:flex; flex-direction:column; align-items:center; gap:2px; position:relative; }
+.tabs button.on { color:var(--fg); }
+.tabs button.on svg { stroke:var(--ac); }
+.tabs svg, .rail svg { width:22px; height:22px; stroke:currentColor; fill:none; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; }
+.badge { min-width:17px; height:17px; padding:0 5px; border-radius:9px; background:var(--bad); color:#fff; font-size:11px; line-height:17px; text-align:center; font-weight:600; }
+.tabs .badge { position:absolute; top:4px; left:calc(50% + 6px); }
+/* chat */
+.chat { flex:1; display:flex; min-height:0; }
+.slist { display:flex; gap:8px; overflow-x:auto; padding:10px 12px; border-bottom:1px solid var(--bd); scrollbar-width:none; }
+.slist::-webkit-scrollbar { display:none; }
+.schip { flex:none; display:flex; align-items:center; gap:7px; background:var(--s2); border:1px solid var(--bd); border-radius:20px; padding:6px 12px; font-size:14px; color:var(--dim); }
+.schip.on { background:var(--ac2); border-color:var(--ac); color:#fff; }
+.schip .badge { height:16px; min-width:16px; line-height:16px; font-size:10px; }
+.cpane { flex:1; display:flex; flex-direction:column; min-width:0; min-height:0; }
+.msgs { flex:1; overflow-y:auto; padding:14px 12px 6px; display:flex; flex-direction:column; gap:10px; overscroll-behavior:contain; }
+.more { align-self:center; font-size:12px; }
+.day { align-self:center; font-size:11px; color:var(--dim2); padding:2px 10px; border-radius:10px; background:var(--s1); }
+.m { max-width:86%; padding:9px 12px 7px; border-radius:16px; word-break:break-word; overflow-wrap:anywhere; }
+.m.u { align-self:flex-end; background:linear-gradient(180deg,#3d7bf7,#2f6ae6); color:#fff; border-bottom-right-radius:5px; }
+.m.b { align-self:flex-start; background:var(--s2); border:1px solid var(--bd); border-bottom-left-radius:5px; }
+.m .who { font-size:12px; color:var(--vio); font-weight:600; margin-bottom:2px; }
+.m .tm { font-size:11px; color:var(--dim); margin-top:4px; text-align:right; }
+.m.u .tm { color:#d5e2ff; }
+.m.pend { opacity:.6; }
+.md p { margin:0 0 6px; } .md p:last-child { margin-bottom:0; }
+.md ul, .md ol { margin:2px 0 6px; padding-left:20px; } .md li { margin:1px 0; }
+.md h1, .md h2, .md h3, .md h4 { font-size:15px; margin:8px 0 4px; }
+.md code { font-family:var(--mono); font-size:12.5px; background:rgba(127,140,170,.18); padding:1px 5px; border-radius:5px; }
+.md pre { background:#0a0c10; border:1px solid var(--bd); border-radius:9px; padding:9px 10px; overflow-x:auto; margin:4px 0 6px; }
+.md pre code { background:none; padding:0; font-size:12px; line-height:1.5; white-space:pre; }
+.md table { border-collapse:collapse; margin:4px 0 6px; font-size:13px; display:block; overflow-x:auto; }
+.md th, .md td { border:1px solid var(--bd); padding:3px 8px; text-align:left; white-space:nowrap; }
+.md th { background:var(--s3); }
+.md blockquote { margin:4px 0; padding:2px 10px; border-left:3px solid var(--bd); color:var(--dim); }
+.m.u .md code { background:rgba(255,255,255,.18); } .m.u a { color:#fff; text-decoration:underline; }
+.note { align-self:center; font-size:12px; color:var(--dim); text-align:center; padding:4px 12px; }
+.bar { display:flex; gap:8px; align-items:flex-end; padding:8px 12px calc(10px + env(safe-area-inset-bottom)); border-top:1px solid var(--bd); background:var(--s1); }
+.bar textarea { flex:1; resize:none; min-height:42px; max-height:160px; background:var(--s2); color:var(--fg); border:1px solid var(--bd);
+  border-radius:12px; padding:10px 12px; font:inherit; outline:none; }
+.bar textarea:focus { border-color:var(--ac); }
+.send { background:var(--ac); border:0; color:#fff; border-radius:12px; height:42px; padding:0 16px; font-weight:600; }
+.send:disabled { opacity:.5; }
+/* cards */
+.scroll { flex:1; overflow-y:auto; padding:14px 12px 20px; }
+.sec { margin:4px 2px 10px; display:flex; align-items:baseline; gap:8px; }
+.sec h2 { font-size:15px; margin:0; } .sec .sub { font-size:12px; color:var(--dim); }
+.grid { display:grid; grid-template-columns:1fr; gap:10px; margin-bottom:18px; }
+.card { background:var(--s1); border:1px solid var(--bd); border-radius:var(--r); padding:12px 13px; }
+.card.click { cursor:pointer; } .card.click:hover { border-color:#36405a; }
+.row { display:flex; align-items:center; gap:8px; }
+.ttl { font-weight:650; font-size:15px; }
+.mono { font-family:var(--mono); font-size:12.5px; }
+.chip { display:inline-flex; align-items:center; gap:4px; font-size:11.5px; padding:1px 8px; border-radius:10px; background:var(--s3); color:var(--dim); border:1px solid var(--bd); white-space:nowrap; }
+.chip.ok { color:#86efac; border-color:rgba(34,197,94,.35); background:rgba(34,197,94,.1); }
+.chip.bad { color:#fca5a5; border-color:rgba(239,68,68,.4); background:rgba(239,68,68,.1); }
+.chip.warn { color:#fcd34d; border-color:rgba(245,158,11,.4); background:rgba(245,158,11,.1); }
+.chip.run { color:#7dd3fc; border-color:rgba(56,189,248,.4); background:rgba(56,189,248,.1); }
+.chip.vio { color:#c4b5fd; border-color:rgba(167,139,250,.4); background:rgba(167,139,250,.1); }
+.chip.ac { color:#bcd3ff; border-color:rgba(79,140,255,.45); background:rgba(79,140,255,.12); }
+.task { color:#c9d0dd; font-size:13.5px; margin:6px 0 8px; }
+.meter { display:flex; align-items:center; gap:8px; font-size:12px; color:var(--dim); margin:3px 0; }
+.meter .lb { width:46px; } .meter .v { width:38px; text-align:right; color:var(--fg); font-variant-numeric:tabular-nums; }
+.track { flex:1; height:7px; border-radius:4px; background:var(--s3); overflow:hidden; }
+.fill { height:100%; border-radius:4px; background:var(--ok); }
+.gpus { display:grid; grid-template-columns:repeat(8, 1fr); gap:4px; margin-top:8px; }
+.gpu { height:30px; border-radius:6px; background:var(--s3); position:relative; overflow:hidden; font-size:10px; color:#fff; display:flex; align-items:flex-end; justify-content:center; padding-bottom:2px; }
+.gpu .f { position:absolute; left:0; right:0; bottom:0; background:var(--ok); opacity:.85; }
+.gpu span { position:relative; text-shadow:0 1px 2px rgba(0,0,0,.6); }
+.foot { display:flex; gap:10px; flex-wrap:wrap; font-size:12px; color:var(--dim); margin-top:8px; }
+.empty { color:var(--dim); font-size:13px; padding:10px 2px; }
+/* PR */
+.prw { flex:1; display:flex; min-height:0; }
+.plist { flex:1; overflow-y:auto; padding:10px 12px 20px; }
+.filters { display:flex; gap:6px; overflow-x:auto; margin:2px 0 10px; scrollbar-width:none; }
+.filters::-webkit-scrollbar { display:none; }
+.fbtn { flex:none; background:var(--s1); border:1px solid var(--bd); color:var(--dim); border-radius:16px; padding:4px 11px; font-size:13px; }
+.fbtn.on { color:#fff; background:var(--s3); border-color:#3a4458; }
+.pr { margin-bottom:8px; }
+.pr .num { color:var(--dim); font-family:var(--mono); font-size:12.5px; }
+.pr .pt { font-size:14px; margin:3px 0 7px; line-height:1.4; }
+.chips { display:flex; flex-wrap:wrap; gap:5px; }
+.pd { display:none; }
+.back { display:inline-flex; align-items:center; gap:4px; color:var(--dim); font-size:13px; margin-bottom:8px; background:none; border:0; padding:0; }
+.kv { display:grid; grid-template-columns:auto 1fr; gap:4px 12px; font-size:13px; margin:8px 0; }
+.kv .k { color:var(--dim); }
+.links { display:flex; gap:8px; flex-wrap:wrap; margin:8px 0 4px; }
+.lbtn { display:inline-flex; align-items:center; gap:5px; background:var(--s2); border:1px solid var(--bd); border-radius:9px; padding:5px 10px; font-size:13px; color:var(--fg); }
+.lbtn:hover { text-decoration:none; border-color:#3a4458; }
+.checks { margin:6px 0; }
+.ck { display:flex; align-items:center; gap:8px; padding:5px 0; border-bottom:1px solid var(--bd); font-size:13px; }
+.ck:last-child { border-bottom:0; }
+.ck .nm { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.ico { width:16px; text-align:center; font-weight:700; }
+.thread { border:1px solid var(--bd); border-radius:9px; padding:8px 10px; margin:6px 0; font-size:13px; background:var(--s2); }
+.thread .path { font-family:var(--mono); font-size:12px; color:var(--dim); margin-bottom:4px; }
+.files { margin-top:8px; }
+.file { border:1px solid var(--bd); border-radius:10px; margin:6px 0; overflow:hidden; background:var(--s1); }
+.fh { display:flex; align-items:center; gap:8px; padding:8px 10px; cursor:pointer; font-size:12.5px; }
+.fh .fn { flex:1; min-width:0; font-family:var(--mono); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; direction:rtl; text-align:left; }
+.add { color:#86efac; } .del { color:#fca5a5; }
+.diff { border-top:1px solid var(--bd); overflow-x:auto; font-family:var(--mono); font-size:12px; line-height:1.55; background:#0a0c10; }
+.dl { display:flex; white-space:pre; min-width:max-content; }
+.dl .n { width:44px; flex:none; text-align:right; padding-right:8px; color:var(--dim2); user-select:none; }
+.dl .c { padding:0 10px 0 4px; }
+.dl.a { background:rgba(34,197,94,.12); } .dl.a .c { color:#bbf7d0; }
+.dl.d { background:rgba(239,68,68,.12); } .dl.d .c { color:#fecaca; }
+.dl.h { background:rgba(79,140,255,.10); color:#9db8ef; }
+.dl.h .c { padding-left:10px; }
+/* settings */
+.modal { position:fixed; inset:0; background:rgba(0,0,0,.55); display:flex; align-items:flex-end; justify-content:center; z-index:20; }
+.sheet { width:100%; max-width:560px; background:var(--s1); border:1px solid var(--bd); border-radius:16px 16px 0 0; padding:18px 16px calc(18px + env(safe-area-inset-bottom)); max-height:92vh; overflow-y:auto; }
+.sheet h3 { margin:0 0 12px; font-size:17px; }
+.fld { margin:10px 0; } .fld label { display:block; font-size:12.5px; color:var(--dim); margin-bottom:4px; }
+.fld input { width:100%; background:var(--s2); color:var(--fg); border:1px solid var(--bd); border-radius:10px; padding:10px 11px; font:inherit; outline:none; }
+.fld input:focus { border-color:var(--ac); }
+.hint { font-size:12.5px; color:var(--dim); line-height:1.5; }
+.btns { display:flex; gap:8px; margin-top:14px; flex-wrap:wrap; }
+.pbtn { background:var(--ac); color:#fff; border:0; border-radius:10px; padding:9px 16px; font-weight:600; }
+.gbtn { background:var(--s3); color:var(--fg); border:1px solid var(--bd); border-radius:10px; padding:9px 14px; }
+.rbtn { background:transparent; color:#fca5a5; border:1px solid rgba(239,68,68,.4); border-radius:10px; padding:9px 14px; }
+.chk { margin-top:10px; font-size:13px; }
+.toast { position:fixed; left:50%; bottom:calc(76px + env(safe-area-inset-bottom)); transform:translateX(-50%); background:var(--s3); border:1px solid var(--bd);
+  color:var(--fg); padding:8px 14px; border-radius:10px; font-size:13px; z-index:30; max-width:90vw; }
+@media (min-width: 900px) {
+  .tabs { display:none; }
+  .rail { display:flex; flex-direction:column; gap:4px; width:76px; padding:12px 8px; border-right:1px solid var(--bd); background:var(--s1); }
+  .rail button { background:none; border:0; color:var(--dim); border-radius:12px; padding:9px 0 7px; font-size:11.5px; display:flex; flex-direction:column; align-items:center; gap:3px; position:relative; }
+  .rail button.on { background:var(--s3); color:var(--fg); }
+  .rail button.on svg { stroke:var(--ac); }
+  .rail .badge { position:absolute; top:4px; right:8px; }
+  .chat .slist { display:none; }
+  .svert { display:flex !important; flex-direction:column; width:240px; border-right:1px solid var(--bd); padding:10px 8px; gap:4px; overflow-y:auto; }
+  .srow { display:flex; align-items:center; gap:8px; padding:9px 10px; border-radius:10px; color:var(--dim); cursor:pointer; background:none; border:0; text-align:left; }
+  .srow:hover { background:var(--s2); }
+  .srow.on { background:var(--s3); color:var(--fg); }
+  .srow .nm { flex:1; font-weight:600; } .srow .dd { font-size:11.5px; color:var(--dim2); display:block; font-weight:400; margin-top:1px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:150px; }
+  .msgs { padding:18px 22px 8px; } .m { max-width:72%; }
+  .bar { padding:10px 22px 14px; }
+  .grid { grid-template-columns:repeat(auto-fill, minmax(330px, 1fr)); }
+  .grid.ss { grid-template-columns:repeat(auto-fill, minmax(250px, 1fr)); }
+  .scroll { padding:18px 22px 24px; }
+  .plist { flex:0 0 420px; border-right:1px solid var(--bd); }
+  .pd { display:block !important; flex:1; overflow-y:auto; padding:16px 22px 24px; min-width:0; }
+  .pd .back { display:none; }
+  .modal { align-items:center; } .sheet { border-radius:16px; }
+}
+.svert { display:none; }
+@media (max-width: 899px) {
+  .prw.detail .plist { display:none; } .prw.detail .pd { display:block; flex:1; overflow-y:auto; padding:12px 12px 24px; }
+}
+</style>
+</head>
+<body>
+<div id="app"></div>
+<script>
+"use strict";
+/* ---------- config ---------- */
+const DEF = { repo:"", dash:26, aklr:"AMD-AGI/AKLR", author:"kyle-256" };
+const SESSIONS0 = [
+  { name:"管理者", issue:1 }, { name:"inference1", issue:22 }, { name:"inference2", issue:23 },
+  { name:"inference3", issue:24 }, { name:"inference4", issue:25 },
+];
+const TAGS = () => S.sessions.map(s => "【" + s.name + "】");
+const LS = {
+  get: (k, d="") => localStorage.getItem(k) ?? d,
+  set: (k, v) => localStorage.setItem(k, v),
+  del: k => localStorage.removeItem(k),
+};
+const cfg = {
+  get repo() { return LS.get("pc_repo") || DEF.repo; },   // shared with v1 (same origin)
+  get token() { return LS.get("pc_token"); },
+  get aklrToken() { return LS.get("pc2_aklr_token") || LS.get("pc_token"); },
+  get aklr() { return LS.get("pc2_aklr") || DEF.aklr; },
+  get author() { return LS.get("pc2_author") || DEF.author; },
+  get dash() { return +(LS.get("pc2_dash") || DEF.dash); },
+};
+/* ---------- state ---------- */
+const S = {
+  tab: LS.get("pc2_tab", "chat"), sess: LS.get("pc2_sess", "管理者"),
+  sessions: SESSIONS0.slice(), msgs: {}, pages: {}, total: {}, seen: JSON.parse(LS.get("pc2_seen", "{}")),
+  dash: null, dashErr: "", prs: null, prErr: "", prFilter: "all", prSel: null, prDetail: {}, files: {}, open: {},
+  ok: true, busy: false, last: 0, etag: {}, cache: {}, sending: false, pending: [],
+};
+/* ---------- utils ---------- */
+const $ = (s, r=document) => r.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;" }[c]));
+const tz = { timeZone:"Asia/Shanghai" };
+const fmtT = iso => new Date(iso).toLocaleTimeString("zh-CN", { ...tz, hour:"2-digit", minute:"2-digit" });
+const fmtD = iso => new Date(iso).toLocaleDateString("zh-CN", { ...tz, month:"long", day:"numeric", weekday:"short" });
+const dayKey = iso => new Date(iso).toLocaleDateString("zh-CN", tz);
+function ago(iso) {
+  if (!iso) return "";
+  const s = (Date.now() - new Date(iso).getTime()) / 1000;
+  if (isNaN(s)) return "";
+  if (s < 60) return "刚刚"; if (s < 3600) return Math.floor(s/60) + " 分钟前";
+  if (s < 86400) return Math.floor(s/3600) + " 小时前"; return Math.floor(s/86400) + " 天前";
+}
+function toast(t) { const d = document.createElement("div"); d.className = "toast"; d.textContent = t; document.body.appendChild(d); setTimeout(() => d.remove(), 2600); }
+const ICON = {
+  chat:'<svg viewBox="0 0 24 24"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/></svg>',
+  dash:'<svg viewBox="0 0 24 24"><rect x="3" y="3" width="7.5" height="9" rx="2"/><rect x="13.5" y="3" width="7.5" height="5.5" rx="2"/><rect x="13.5" y="11.5" width="7.5" height="9.5" rx="2"/><rect x="3" y="15" width="7.5" height="6" rx="2"/></svg>',
+  pr:'<svg viewBox="0 0 24 24"><circle cx="6" cy="5.5" r="2.5"/><circle cx="6" cy="18.5" r="2.5"/><circle cx="18" cy="18.5" r="2.5"/><path d="M6 8v8M18 16V9a3 3 0 0 0-3-3h-4M13 3.5 10.5 6 13 8.5"/></svg>',
+};
+/* ---------- GitHub API ---------- */
+async function gh(url, { token = cfg.token, method = "GET", body, cond = false } = {}) {
+  const full = url.startsWith("http") ? url : "https://api.github.com" + url;
+  const h = { "Accept":"application/vnd.github+json", "X-GitHub-Api-Version":"2022-11-28" };
+  if (token) h.Authorization = "Bearer " + token;
+  if (cond && S.etag[full]) h["If-None-Match"] = S.etag[full];
+  if (body) h["Content-Type"] = "application/json";
+  const r = await fetch(full, { method, headers:h, body: body ? JSON.stringify(body) : undefined, cache:"no-store" });
+  if (r.status === 304) return S.cache[full];
+  if (!r.ok) { const t = await r.text(); const e = new Error(r.status + " " + t.slice(0, 160)); e.status = r.status; throw e; }
+  const j = r.status === 204 ? null : await r.json();
+  if (cond) { const et = r.headers.get("ETag"); if (et) { S.etag[full] = et; S.cache[full] = j; } }
+  return j;
+}
+async function gql(query, variables = {}) {
+  const r = await fetch("https://api.github.com/graphql", { method:"POST", cache:"no-store",
+    headers:{ "Authorization":"Bearer " + cfg.aklrToken, "Content-Type":"application/json" }, body:JSON.stringify({ query, variables }) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok || j.errors) { const e = new Error((r.ok ? "" : r.status + " ") + ((j.errors && j.errors[0] && j.errors[0].message) || j.message || "GraphQL 出错")); e.status = r.status; throw e; }
+  return j.data;
+}
+/* ---------- markdown (escape first, then a small safe subset) ---------- */
+function inl(s) {
+  const codes = [];
+  s = s.replace(/`([^`\n]+)`/g, (_, c) => { codes.push(c); return "\u0000" + (codes.length - 1) + "\u0000"; });
+  s = esc(s);
+  s = s.replace(/\*\*([^*\n]+)\*\*/g, "<b>$1</b>").replace(/(^|[^*\w])\*([^*\n]+)\*(?!\w)/g, "$1<i>$2</i>");
+  s = s.replace(/\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/g, (_, t, u) => `<a href="${u}" target="_blank" rel="noopener noreferrer">${t}</a>`);
+  s = s.replace(/(^|[\s(（])(https?:\/\/[^\s<)）]+)/g, (_, p, u) => `${p}<a href="${u}" target="_blank" rel="noopener noreferrer">${u}</a>`);
+  return s.replace(/\u0000(\d+)\u0000/g, (_, i) => "<code>" + esc(codes[+i]) + "</code>");
+}
+function md(src) {
+  const lines = String(src || "").replace(/\r/g, "").split("\n"); let out = [], i = 0;
+  while (i < lines.length) {
+    let l = lines[i];
+    if (/^```/.test(l)) { const buf = []; i++; while (i < lines.length && !/^```/.test(lines[i])) buf.push(lines[i++]); i++;
+      out.push("<pre><code>" + esc(buf.join("\n")) + "</code></pre>"); continue; }
+    if (/^\s*\|.*\|\s*$/.test(l) && i + 1 < lines.length && /^\s*\|?\s*:?-{2,}/.test(lines[i+1])) {
+      const row = x => x.trim().replace(/^\||\|$/g, "").split("|").map(c => c.trim());
+      const head = row(l); i += 2; const rows = [];
+      while (i < lines.length && /^\s*\|.*\|\s*$/.test(lines[i])) rows.push(row(lines[i++]));
+      out.push("<table><tr>" + head.map(c => "<th>" + inl(c) + "</th>").join("") + "</tr>" +
+        rows.map(r => "<tr>" + r.map(c => "<td>" + inl(c) + "</td>").join("") + "</tr>").join("") + "</table>"); continue; }
+    if (/^#{1,4}\s/.test(l)) { const n = l.match(/^#+/)[0].length; out.push(`<h${n}>${inl(l.replace(/^#+\s*/, ""))}</h${n}>`); i++; continue; }
+    if (/^\s*>/.test(l)) { const buf = []; while (i < lines.length && /^\s*>/.test(lines[i])) buf.push(lines[i++].replace(/^\s*>\s?/, ""));
+      out.push("<blockquote>" + buf.map(inl).join("<br>") + "</blockquote>"); continue; }
+    if (/^\s*([-*•]|\d+[.)、])\s+/.test(l)) {
+      const ordered = /^\s*\d/.test(l), tag = ordered ? "ol" : "ul", items = [];
+      while (i < lines.length && /^\s*([-*•]|\d+[.)、])\s+/.test(lines[i]) && /^\s*\d/.test(lines[i]) === ordered) {
+        let it = lines[i++].replace(/^\s*([-*•]|\d+[.)、])\s+/, "");
+        while (i < lines.length && /^\s{2,}\S/.test(lines[i]) && !/^\s*([-*•]|\d+[.)、])\s+/.test(lines[i])) it += "\n" + lines[i++].trim();
+        items.push("<li>" + inl(it).replace(/\n/g, "<br>") + "</li>");
+      }
+      out.push(`<${tag}>${items.join("")}</${tag}>`); continue; }
+    if (!l.trim()) { i++; continue; }
+    const buf = []; while (i < lines.length && lines[i].trim() && !/^(```|#{1,4}\s|\s*>|\s*([-*•]|\d+[.)、])\s+)/.test(lines[i]) && !/^\s*\|.*\|\s*$/.test(lines[i])) buf.push(lines[i++]);
+    if (!buf.length) { buf.push(lines[i++]); }
+    out.push("<p>" + buf.map(inl).join("<br>") + "</p>");
+  }
+  return out.join("");
+}
+/* ---------- chat ---------- */
+function split(body) {
+  const b = (body || "").trim();
+  for (const s of S.sessions) { const t = "【" + s.name + "】"; if (b.startsWith(t)) return { who:s.name, text:b.slice(t.length).trim() }; }
+  return { who:null, text:b };
+}
+async function loadIssue(issue, { older = false } = {}) {
+  const meta = await gh(`/repos/${cfg.repo}/issues/${issue}`, { cond:true });
+  const total = meta.comments; S.total[issue] = total;
+  const last = Math.max(1, Math.ceil(total / 100));
+  let pages = S.pages[issue] || [Math.max(1, last - 1), last].filter((v, k, a) => a.indexOf(v) === k);
+  if (older) { const lo = Math.min(...pages); if (lo > 1) pages = [lo - 1, ...pages]; }
+  if (Math.max(...pages) < last) pages = [...new Set([...pages, last - 1, last].filter(p => p >= 1))];
+  pages.sort((a, b) => a - b); S.pages[issue] = pages;
+  let all = [];
+  for (const p of pages) all = all.concat(await gh(`/repos/${cfg.repo}/issues/${issue}/comments?per_page=100&page=${p}`, { cond:true }) || []);
+  S.msgs[issue] = all;
+  return all;
+}
+function unread(s) {
+  const ms = S.msgs[s.issue] || []; const seen = S.seen[s.issue] || 0;
+  return ms.filter(c => c.id > seen && split(c.body).who === s.name).length;
+}
+function markSeen(s) {
+  const ms = S.msgs[s.issue] || []; if (!ms.length) return;
+  S.seen[s.issue] = Math.max(...ms.map(c => c.id)); LS.set("pc2_seen", JSON.stringify(S.seen));
+}
+function curSess() { return S.sessions.find(s => s.name === S.sess) || S.sessions[0]; }
+function renderMsgs(keepPos) {
+  const box = $("#msgs"); if (!box) return;
+  const s = curSess(); const ms = S.msgs[s.issue];
+  const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 120;
+  if (!ms) { box.innerHTML = '<div class="note">加载中…</div>'; return; }
+  let html = "", lastDay = "";
+  const lo = Math.min(...(S.pages[s.issue] || [1]));
+  if (lo > 1) html += `<button class="ib more" id="older">加载更早的消息</button>`;
+  for (const c of ms) {
+    const d = dayKey(c.created_at); if (d !== lastDay) { html += `<div class="day">${esc(fmtD(c.created_at))}</div>`; lastDay = d; }
+    const { who, text } = split(c.body);
+    if (who) html += `<div class="m b"><div class="who">${esc(who)}</div><div class="md">${md(text)}</div><div class="tm">${fmtT(c.created_at)}</div></div>`;
+    else html += `<div class="m u"><div class="md">${md(text)}</div><div class="tm">${fmtT(c.created_at)}</div></div>`;
+  }
+  for (const p of S.pending.filter(p => p.issue === s.issue))
+    html += `<div class="m u pend"><div class="md">${md(p.text)}</div><div class="tm">发送中…</div></div>`;
+  const lastC = ms[ms.length - 1];
+  if (lastC && !split(lastC.body).who) html += `<div class="note">已送达，等 ${esc(s.name)} 回复（转发约 10 秒内读到）</div>`;
+  if (!ms.length && !S.pending.length) html += `<div class="note">还没有消息。发一条试试。</div>`;
+  const prevH = box.scrollHeight, prevTop = box.scrollTop;
+  box.innerHTML = html;
+  const ob = $("#older"); if (ob) ob.onclick = async () => { ob.textContent = "加载中…"; await loadIssue(s.issue, { older:true }); renderMsgs(true); };
+  if (keepPos) box.scrollTop = box.scrollHeight - prevH + prevTop;
+  else if (atBottom || box.dataset.s !== s.name) box.scrollTop = box.scrollHeight;
+  box.dataset.s = s.name;
+}
+async function send() {
+  const ta = $("#in"); const t = ta.value.trim(); if (!t || S.sending) return;
+  const s = curSess(); S.sending = true; $("#send").disabled = true;
+  const p = { issue:s.issue, text:t }; S.pending.push(p); ta.value = ""; autosize(ta); renderMsgs();
+  try { await gh(`/repos/${cfg.repo}/issues/${s.issue}/comments`, { method:"POST", body:{ body:t } }); S.pending = S.pending.filter(x => x !== p); await loadIssue(s.issue); }
+  catch (e) { S.pending = S.pending.filter(x => x !== p); ta.value = t; toast("发送失败：" + e.message); }
+  S.sending = false; $("#send") && ($("#send").disabled = false); renderMsgs(); renderBadges();
+}
+function autosize(ta) { ta.style.height = "auto"; ta.style.height = Math.min(160, ta.scrollHeight + 2) + "px"; }
+/* ---------- dashboard ---------- */
+async function loadDash() {
+  try {
+    const iss = await gh(`/repos/${cfg.repo}/issues/${cfg.dash}`, { cond:true });
+    const j = JSON.parse((iss.body || "").trim().replace(/^```(json)?|```$/g, ""));
+    S.dash = j; S.dashErr = "";
+    if (Array.isArray(j.sessions) && j.sessions.length)
+      S.sessions = j.sessions.filter(x => x && x.name && x.issue).map(x => ({ ...x }));
+  } catch (e) { S.dashErr = e.message; }
+}
+const uColor = u => u == null ? "var(--dim2)" : u >= 70 ? "var(--ok)" : u >= 30 ? "var(--warn)" : "var(--bad)";
+function meter(lb, v) {
+  const n = typeof v === "number" ? Math.max(0, Math.min(100, v)) : null;
+  return `<div class="meter"><span class="lb">${lb}</span><div class="track"><div class="fill" style="width:${n ?? 0}%;background:${uColor(n)}"></div></div><span class="v">${n == null ? "—" : n + "%"}</span></div>`;
+}
+function renderDash() {
+  const el = $("#dashv"); if (!el) return;
+  const d = S.dash;
+  if (!d) { el.innerHTML = `<div class="empty">${S.dashErr ? "看板读取失败：" + esc(S.dashErr) : "加载中…"}</div>`; return; }
+  const ses = (d.sessions || []).map(s => {
+    const n = unread(s);
+    return `<div class="card click" data-go="${esc(s.name)}"><div class="row"><span class="dot ${s.alive === false ? "bad" : "ok"}"></span><span class="ttl">${esc(s.name)}</span><span class="sp" style="flex:1"></span>${n ? `<span class="badge">${n}</span>` : ""}</div>
+      <div class="task">${esc(s.doing || "—")}</div><div class="foot">${s.since ? "<span>" + esc(s.since) + "</span>" : ""}<span>issue ＃${esc(s.issue)}</span></div></div>`; }).join("");
+  const mach = (d.machines || []).map(m => {
+    const fl = (m.flags || []).map(f => `<span class="chip ${f === "LOW" ? "bad" : "warn"}">${f === "LOW" ? "利用率低" : f === "STALE" ? "采样旧" : esc(f)}</span>`).join("");
+    const g = (m.gpus || []).length ? `<div class="gpus">${m.gpus.map(x => `<div class="gpu" title="GPU${x.i} ${x.util ?? "—"}% ${esc(x.lock || "")} ${esc(x.purpose || "")}"><div class="f" style="height:${Math.max(0, Math.min(100, x.util || 0))}%;background:${uColor(x.util)}"></div><span>${x.i}${x.lock ? "·" + esc(String(x.lock).replace(/^inference/, "i")) : ""}</span></div>`).join("")}</div>` : "";
+    return `<div class="card"><div class="row"><span class="ttl">${esc(m.node)}</span>${m.owner ? `<span class="chip ac">${esc(m.owner)}</span>` : ""}<span style="flex:1"></span>${fl}</div>
+      ${m.task ? `<div class="task">${esc(m.task)}</div>` : ""}
+      ${meter("10 分钟", m.util10)}${meter("1 小时", m.util60)}${g}
+      <div class="foot">${m.job ? `<span class="mono">${esc(m.job)}</span>` : ""}${m.partition ? `<span>${esc(m.partition)}</span>` : ""}${m.left ? `<span>剩 ${esc(m.left)}</span>` : ""}${m.ends ? `<span>到 ${esc(new Date(m.ends).toLocaleString("zh-CN", { ...tz, month:"2-digit", day:"2-digit", hour:"2-digit", minute:"2-digit" }))}</span>` : ""}</div></div>`; }).join("");
+  const q = (d.queue || []).map(x => `<div class="card"><div class="row"><span class="mono">${esc(x.job)}</span><span class="ttl" style="font-size:14px">${esc(x.name || "")}</span><span style="flex:1"></span><span class="chip warn">${esc(x.reason || "排队")}</span></div>${x.since ? `<div class="foot"><span>提交 ${esc(x.since)}</span></div>` : ""}</div>`).join("");
+  const notes = (d.notes || []).filter(Boolean).map(n => `<div class="card"><div class="md">${md(n)}</div></div>`).join("");
+  el.innerHTML = `<div class="sec"><h2>会话</h2><span class="sub">更新于 ${esc(d.t ? ago(d.t) : "—")}</span></div><div class="grid ss">${ses || '<div class="empty">暂无</div>'}</div>
+    <div class="sec"><h2>机器</h2><span class="sub">${(d.machines || []).length} 台</span></div><div class="grid">${mach || '<div class="empty">暂无机器</div>'}</div>
+    ${q ? `<div class="sec"><h2>排队</h2><span class="sub">${(d.queue || []).length} 个</span></div><div class="grid">${q}</div>` : ""}
+    ${notes ? `<div class="sec"><h2>备注</h2></div><div class="grid">${notes}</div>` : ""}`;
+  el.querySelectorAll("[data-go]").forEach(c => c.onclick = () => { S.sess = c.dataset.go; LS.set("pc2_sess", S.sess); setTab("chat"); });
+}
+/* ---------- PRs ---------- */
+const PRQ = `query($q:String!){search(query:$q,type:ISSUE,first:80){nodes{... on PullRequest{
+  number title url isDraft mergeable updatedAt headRefName baseRefName additions deletions changedFiles
+  labels(first:15){nodes{name color}} reviews(first:60){nodes{author{login} state}}
+  reviewRequests(first:10){nodes{requestedReviewer{... on Bot{login} ... on User{login}}}}
+  reviewThreads(first:100){nodes{isResolved}}
+  commits(last:1){nodes{commit{oid statusCheckRollup{state}}}}}}}}`;
+const PRD = `query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){pullRequest(number:$n){
+  number title url body isDraft mergeable mergeStateStatus headRefName headRefOid baseRefName createdAt updatedAt author{login}
+  reviewThreads(first:100){nodes{isResolved isOutdated path line comments(first:1){nodes{body url author{login}}}}}
+  commits(last:1){nodes{commit{oid statusCheckRollup{state contexts(first:80){nodes{
+    ... on CheckRun{__typename name status conclusion detailsUrl checkSuite{workflowRun{workflow{name}}}}
+    ... on StatusContext{__typename context state targetUrl}}}}}}}}}}`;
+async function loadPRs() {
+  try {
+    const d = await gql(PRQ, { q:`repo:${cfg.aklr} is:pr is:open author:${cfg.author}` });
+    S.prs = d.search.nodes.filter(Boolean).sort((a, b) => b.number - a.number); S.prErr = "";
+  } catch (e) { S.prErr = e.message; }
+}
+const isCop = l => /copilot/i.test(l || "");
+function prFacts(p) {
+  const labels = (p.labels?.nodes || []).map(l => l.name);
+  const cop = (p.reviews?.nodes || []).some(r => isCop(r.author?.login));
+  const copReq = (p.reviewRequests?.nodes || []).some(r => isCop(r.requestedReviewer?.login));
+  const unres = (p.reviewThreads?.nodes || []).filter(t => !t.isResolved).length;
+  const ci = p.commits?.nodes?.[0]?.commit?.statusCheckRollup?.state || null;
+  return { labels, cop, copReq, unres, ci, conflict: p.mergeable === "CONFLICTING" };
+}
+const CI = { SUCCESS:["ok","CI 过"], FAILURE:["bad","CI 挂"], ERROR:["bad","CI 错"], PENDING:["run","CI 跑"], EXPECTED:["warn","CI 等"] };
+function prChips(p, f) {
+  const c = [];
+  c.push(p.isDraft ? `<span class="chip">draft</span>` : `<span class="chip ac">ready</span>`);
+  if (f.ci) { const [k, t] = CI[f.ci] || ["", f.ci]; c.push(`<span class="chip ${k}">${t}</span>`); }
+  if (f.labels.includes("ci:gpu")) c.push(`<span class="chip vio">ci:gpu</span>`);
+  c.push(f.cop ? `<span class="chip ok">Copilot 已评</span>` : f.copReq ? `<span class="chip run">Copilot 评审中</span>` : `<span class="chip">Copilot 未评</span>`);
+  if (f.unres) c.push(`<span class="chip warn">未解决 ${f.unres}</span>`);
+  if (f.conflict) c.push(`<span class="chip bad">冲突</span>`);
+  for (const l of f.labels) if (l !== "ci:gpu") c.push(`<span class="chip">${esc(l)}</span>`);
+  return c.join("");
+}
+const PF = { all:["全部", () => true], ready:["ready", p => !p.isDraft], draft:["draft", p => p.isDraft],
+  fail:["CI 挂", (p, f) => f.ci === "FAILURE" || f.ci === "ERROR"], todo:["要处理", (p, f) => f.unres > 0 || f.conflict || (!p.isDraft && !f.cop)] };
+function renderPRs() {
+  const el = $("#plist"); if (!el) return;
+  if (!S.prs) { el.innerHTML = `<div class="empty">${S.prErr ? "PR 读取失败：" + esc(S.prErr) : "加载中…"}</div>`; return; }
+  const rows = S.prs.map(p => [p, prFacts(p)]);
+  const fl = Object.entries(PF).map(([k, [t, fn]]) => `<button class="fbtn ${S.prFilter === k ? "on" : ""}" data-f="${k}">${t} ${rows.filter(([p, f]) => fn(p, f)).length}</button>`).join("");
+  const list = rows.filter(([p, f]) => PF[S.prFilter][1](p, f)).map(([p, f]) =>
+    `<div class="card click pr ${S.prSel === p.number ? "sel" : ""}" data-n="${p.number}" style="${S.prSel === p.number ? "border-color:var(--ac)" : ""}">
+      <div class="row"><span class="num">＃${p.number}</span><span style="flex:1"></span><span class="sub" style="font-size:11.5px;color:var(--dim)">${esc(ago(p.updatedAt))}</span></div>
+      <div class="pt">${esc(p.title)}</div><div class="chips">${prChips(p, f)}</div></div>`).join("");
+  el.innerHTML = `<div class="sec"><h2>PR</h2><span class="sub">${esc(cfg.author)} 在 ${esc(cfg.aklr)} 开着的 ${S.prs.length} 个</span></div>
+    <div class="filters">${fl}</div>${list || '<div class="empty">没有符合的 PR</div>'}`;
+  el.querySelectorAll("[data-f]").forEach(b => b.onclick = () => { S.prFilter = b.dataset.f; renderPRs(); });
+  el.querySelectorAll("[data-n]").forEach(c => c.onclick = () => openPR(+c.dataset.n));
+}
+async function openPR(n) {
+  S.prSel = n; $("#prw")?.classList.add("detail"); renderPRs(); renderPD();
+  const [o, r] = cfg.aklr.split("/");
+  try { const d = await gql(PRD, { o, r, n }); S.prDetail[n] = d.repository.pullRequest; } catch (e) { S.prDetail[n] = { err:e.message }; }
+  renderPD();
+  try {
+    let files = [], page = 1;
+    while (page <= 10) { const f = await gh(`/repos/${cfg.aklr}/pulls/${n}/files?per_page=100&page=${page}`, { token:cfg.aklrToken }); files = files.concat(f); if (f.length < 100) break; page++; }
+    S.files[n] = files;
+  } catch (e) { S.files[n] = { err:e.message }; }
+  renderPD();
+}
+function ckRow(c) {
+  let name, st, url;
+  if (c.__typename === "CheckRun") { name = (c.checkSuite?.workflowRun?.workflow?.name ? c.checkSuite.workflowRun.workflow.name + " / " : "") + c.name;
+    st = c.status !== "COMPLETED" ? "RUN" : c.conclusion; url = c.detailsUrl; }
+  else { name = c.context; st = c.state; url = c.targetUrl; }
+  const m = { SUCCESS:["✓","var(--ok)"], FAILURE:["✕","var(--bad)"], ERROR:["✕","var(--bad)"], CANCELLED:["⊘","var(--dim)"], TIMED_OUT:["✕","var(--bad)"],
+    SKIPPED:["–","var(--dim2)"], NEUTRAL:["–","var(--dim)"], ACTION_REQUIRED:["!","var(--warn)"], PENDING:["●","var(--run)"], RUN:["●","var(--run)"], EXPECTED:["○","var(--warn)"], STALE:["○","var(--dim)"] }[st] || ["?","var(--dim)"];
+  return { rank: { FAILURE:0, ERROR:0, TIMED_OUT:0, ACTION_REQUIRED:1, RUN:2, PENDING:2, EXPECTED:3, CANCELLED:4, SUCCESS:5, SKIPPED:6, NEUTRAL:6 }[st] ?? 3,
+    html:`<div class="ck"><span class="ico" style="color:${m[1]}">${m[0]}</span><span class="nm">${esc(name)}</span>${url ? `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">详情</a>` : ""}</div>` };
+}
+function diffHtml(patch) {
+  const out = []; let a = 0, b = 0;
+  for (const l of patch.split("\n")) {
+    const h = l.match(/^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/);
+    if (h) { a = +h[1]; b = +h[2]; out.push(`<div class="dl h"><span class="n"></span><span class="n"></span><span class="c">${esc(l)}</span></div>`); continue; }
+    if (l.startsWith("+")) out.push(`<div class="dl a"><span class="n"></span><span class="n">${b++}</span><span class="c">${esc(l)}</span></div>`);
+    else if (l.startsWith("-")) out.push(`<div class="dl d"><span class="n">${a++}</span><span class="n"></span><span class="c">${esc(l)}</span></div>`);
+    else if (l.startsWith("\\")) out.push(`<div class="dl"><span class="n"></span><span class="n"></span><span class="c" style="color:var(--dim)">${esc(l)}</span></div>`);
+    else out.push(`<div class="dl"><span class="n">${a++}</span><span class="n">${b++}</span><span class="c">${esc(l)}</span></div>`);
+  }
+  return out.join("");
+}
+function renderPD() {
+  const el = $("#pd"); if (!el) return;
+  const n = S.prSel;
+  if (!n) { el.innerHTML = '<div class="empty">选一个 PR 看详情</div>'; return; }
+  const base = (S.prs || []).find(p => p.number === n) || { number:n, title:"" };
+  const d = S.prDetail[n]; const files = S.files[n]; const web = `https://github.com/${cfg.aklr}/pull/${n}`;
+  let h = `<button class="back" id="pback">‹ 返回列表</button><div class="row"><span class="num mono" style="color:var(--dim)">＃${n}</span></div>
+    <div class="ttl" style="font-size:17px;margin:4px 0 8px">${esc(d?.title || base.title)}</div>
+    ${S.prs && base.labels ? `<div class="chips">${prChips(base, prFacts(base))}</div>` : ""}
+    <div class="links"><a class="lbtn" href="${web}" target="_blank" rel="noopener noreferrer">在 GitHub 打开</a>
+      <a class="lbtn" href="${web}/files" target="_blank" rel="noopener noreferrer">文件</a>
+      <a class="lbtn" href="${web}/checks" target="_blank" rel="noopener noreferrer">CI</a>
+      ${d?.headRefName ? `<a class="lbtn" href="https://github.com/${cfg.aklr}/tree/${encodeURIComponent(d.headRefName)}" target="_blank" rel="noopener noreferrer">分支代码</a>` : ""}</div>`;
+  if (!d) h += '<div class="empty">加载中…</div>';
+  else if (d.err) h += `<div class="empty">读取失败：${esc(d.err)}</div>`;
+  else {
+    h += `<div class="kv"><span class="k">分支</span><span class="mono">${esc(d.headRefName)} → ${esc(d.baseRefName)}</span>
+      <span class="k">头</span><span class="mono">${esc((d.headRefOid || "").slice(0, 9))}</span>
+      <span class="k">可合并</span><span>${esc({ MERGEABLE:"可以", CONFLICTING:"有冲突", UNKNOWN:"计算中" }[d.mergeable] || d.mergeable)}（${esc(d.mergeStateStatus || "")}）</span>
+      <span class="k">更新</span><span>${esc(ago(d.updatedAt))}</span></div>`;
+    const ctx = d.commits?.nodes?.[0]?.commit?.statusCheckRollup?.contexts?.nodes || [];
+    const cks = ctx.map(ckRow).sort((x, y) => x.rank - y.rank);
+    h += `<div class="sec" style="margin-top:14px"><h2>CI</h2><span class="sub">${cks.length} 项</span></div><div class="card checks">${cks.map(c => c.html).join("") || '<div class="empty">没有检查</div>'}</div>`;
+    const th = (d.reviewThreads?.nodes || []).filter(t => !t.isResolved);
+    h += `<div class="sec" style="margin-top:14px"><h2>未解决的评审</h2><span class="sub">${th.length} 条</span></div>` +
+      (th.map(t => { const c = t.comments?.nodes?.[0] || {}; return `<div class="thread"><div class="path">${esc(t.path || "")}${t.line ? ":" + t.line : ""}${t.isOutdated ? " · 已过时" : ""} · ${esc(c.author?.login || "")}</div><div class="md">${md((c.body || "").slice(0, 1500))}</div>${c.url ? `<div style="margin-top:4px"><a href="${esc(c.url)}" target="_blank" rel="noopener noreferrer">去 GitHub 回复</a></div>` : ""}</div>`; }).join("") || '<div class="empty">没有</div>');
+  }
+  if (files && !files.err) {
+    const add = files.reduce((s, f) => s + f.additions, 0), del = files.reduce((s, f) => s + f.deletions, 0);
+    h += `<div class="sec" style="margin-top:14px"><h2>改动</h2><span class="sub">${files.length} 个文件 <span class="add">+${add}</span> <span class="del">−${del}</span></span></div><div class="files">` +
+      files.map((f, i) => { const key = n + ":" + i, op = S.open[key];
+        const tag = { added:"新增", removed:"删除", renamed:"改名", modified:"" }[f.status] ?? f.status;
+        return `<div class="file"><div class="fh" data-k="${key}"><span>${op ? "▾" : "▸"}</span><span class="fn" title="${esc(f.filename)}">${esc(f.filename)}</span>${tag ? `<span class="chip">${esc(tag)}</span>` : ""}<span class="add">+${f.additions}</span><span class="del">−${f.deletions}</span></div>
+          ${op ? (f.patch ? `<div class="diff">${diffHtml(f.patch)}</div>` : `<div class="diff" style="padding:10px;font-family:inherit">没有内联 diff（文件太大或是二进制）。<a href="${esc(f.blob_url)}" target="_blank" rel="noopener noreferrer">在 GitHub 看文件</a></div>`) : ""}</div>`; }).join("") + "</div>";
+  } else if (files?.err) h += `<div class="empty">文件列表读取失败：${esc(files.err)}</div>`;
+  else if (d) h += '<div class="empty">文件加载中…</div>';
+  el.innerHTML = h;
+  $("#pback").onclick = () => { S.prSel = null; $("#prw").classList.remove("detail"); renderPRs(); };
+  el.querySelectorAll("[data-k]").forEach(x => x.onclick = () => { S.open[x.dataset.k] = !S.open[x.dataset.k]; const st = el.scrollTop; renderPD(); el.scrollTop = st; });
+}
+/* ---------- shell ---------- */
+function totalUnread() { return S.sessions.reduce((t, s) => t + unread(s), 0); }
+function renderBadges() {
+  const n = totalUnread();
+  document.querySelectorAll("[data-tab=chat] .badge").forEach(b => b.remove());
+  if (n) document.querySelectorAll("[data-tab=chat]").forEach(b => b.insertAdjacentHTML("beforeend", `<span class="badge">${n}</span>`));
+  const chips = S.sessions.map(s => { const u = s.name === S.sess ? 0 : unread(s);
+    return `<button class="schip ${s.name === S.sess ? "on" : ""}" data-s="${esc(s.name)}"><span class="dot ${s.alive === false ? "bad" : "ok"}"></span>${esc(s.name)}${u ? `<span class="badge">${u}</span>` : ""}</button>`; }).join("");
+  const rows = S.sessions.map(s => { const u = s.name === S.sess ? 0 : unread(s);
+    return `<button class="srow ${s.name === S.sess ? "on" : ""}" data-s="${esc(s.name)}"><span class="dot ${s.alive === false ? "bad" : "ok"}"></span><span class="nm">${esc(s.name)}<span class="dd">${esc(s.doing || "")}</span></span>${u ? `<span class="badge">${u}</span>` : ""}</button>`; }).join("");
+  if ($("#slist")) $("#slist").innerHTML = chips;
+  if ($("#svert")) $("#svert").innerHTML = rows;
+  document.querySelectorAll("[data-s]").forEach(b => b.onclick = () => { S.sess = b.dataset.s; LS.set("pc2_sess", S.sess); renderChatShell(); poll(true); });
+  document.title = (n ? `(${n}) ` : "") + "K3 Console";
+}
+function renderChatShell() {
+  $("#view").innerHTML = `<div class="chat"><div class="svert" id="svert"></div><div class="cpane"><div class="slist" id="slist"></div><div class="msgs" id="msgs"></div>
+    <div class="bar"><textarea id="in" rows="1" placeholder="给 ${esc(curSess().name)} 发消息（Ctrl/⌘+Enter 发送）"></textarea><button class="send" id="send">发送</button></div></div></div>`;
+  const ta = $("#in"); ta.addEventListener("input", () => autosize(ta));
+  ta.addEventListener("keydown", e => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); send(); } });
+  $("#send").onclick = send;
+  renderBadges(); renderMsgs(); markSeen(curSess());
+}
+function setTab(t) {
+  S.tab = t; LS.set("pc2_tab", t);
+  document.querySelectorAll("[data-tab]").forEach(b => b.classList.toggle("on", b.dataset.tab === t));
+  if (t === "chat") renderChatShell();
+  else if (t === "dash") { $("#view").innerHTML = `<div class="scroll" id="dashv"></div>`; renderDash(); }
+  else { $("#view").innerHTML = `<div class="prw ${S.prSel ? "detail" : ""}" id="prw"><div class="plist" id="plist"></div><div class="pd" id="pd"></div></div>`; renderPRs(); renderPD(); }
+  renderBadges(); poll(true);
+}
+function shell() {
+  const tabs = [["chat", "对话"], ["dash", "看板"], ["pr", "PR"]];
+  const btns = tabs.map(([k, t]) => `<button data-tab="${k}">${ICON[k]}<span>${t}</span></button>`).join("");
+  $("#app").innerHTML = `<div class="top"><span class="logo">K3 <span>Console</span></span><span class="sp"></span>
+      <span class="sync"><span class="dot" id="sdot"></span><span id="stxt"></span></span>
+      <button class="ib" id="rf" title="刷新">刷新</button><button class="ib" id="st" title="设置">设置</button></div>
+    <div class="body"><nav class="rail">${btns}</nav><main class="view" id="view"></main></div><nav class="tabs">${btns}</nav>`;
+  document.querySelectorAll("[data-tab]").forEach(b => b.onclick = () => setTab(b.dataset.tab));
+  $("#rf").onclick = () => poll(true, true); $("#st").onclick = () => settings();
+  setTab(["chat", "dash", "pr"].includes(S.tab) ? S.tab : "chat");
+}
+function syncState(kind, text) { const d = $("#sdot"), t = $("#stxt"); if (!d) return; d.className = "dot " + kind; t.textContent = text; }
+/* ---------- polling ---------- */
+let tick = 0, polling = false;
+async function poll(now = false, all = false) {
+  if (polling) return; polling = true; tick++;
+  syncState("busy", "同步中");
+  try {
+    if (all || tick % 3 === 1 || S.tab === "dash" || !S.dash) { await loadDash(); if (S.tab === "dash") renderDash(); }
+    const cur = curSess();
+    await loadIssue(cur.issue); if (S.tab === "chat") { renderMsgs(); markSeen(cur); }
+    if (all || tick % 6 === 1) for (const s of S.sessions) if (s.issue !== cur.issue) { try { await loadIssue(s.issue); } catch (e) {} }
+    if (S.tab === "pr" && (all || !S.prs || tick % 12 === 1)) { await loadPRs(); renderPRs(); if (S.prSel && all) openPR(S.prSel); }
+    renderBadges();
+    S.last = Date.now(); syncState("ok", fmtT(new Date().toISOString()));
+  } catch (e) {
+    syncState("bad", e.status === 401 ? "令牌无效" : "同步失败");
+    if (e.status === 401) { polling = false; return settings("令牌无效或过期，请重新填写。"); }
+    if (now) toast("同步失败：" + e.message);
+  }
+  polling = false;
+}
+/* ---------- settings ---------- */
+function settings(msg) {
+  const m = document.createElement("div"); m.className = "modal";
+  m.innerHTML = `<div class="sheet"><h3>设置</h3>${msg ? `<div class="hint" style="color:#fca5a5">${esc(msg)}</div>` : ""}
+    <div class="fld"><label>数据仓库（私有，owner/name）</label><input id="f_repo" value="${esc(cfg.repo)}" placeholder="owner/name" autocomplete="off"></div>
+    <div class="fld"><label>令牌（这个仓库的 Issues 读写；fine-grained 令牌对公开仓库自带只读，PR 面板也用它）</label><input id="f_tok" type="password" placeholder="${cfg.token ? "已保存，留空不改" : "github_pat_…"}" autocomplete="off"></div>
+    <div class="fld"><label>PR 仓库 / 作者</label><input id="f_aklr" value="${esc(cfg.aklr)}" autocomplete="off" style="margin-bottom:6px"><input id="f_auth" value="${esc(cfg.author)}" autocomplete="off"></div>
+    <div class="fld"><label>PR 用的单独令牌（可选，留空用上面那个）</label><input id="f_atok" type="password" placeholder="${LS.get("pc2_aklr_token") ? "已保存，留空不改" : "可不填"}" autocomplete="off"></div>
+    <div class="hint">令牌只存在这台设备的浏览器里，不会发到 GitHub 以外的任何地方。手机丢了就去 GitHub 撤销令牌。</div>
+    <div class="chk" id="chk"></div>
+    <div class="btns"><button class="pbtn" id="f_ok">保存</button><button class="gbtn" id="f_test">检查连接</button><button class="gbtn" id="f_x">关闭</button><span style="flex:1"></span><button class="rbtn" id="f_out">清除令牌</button></div></div>`;
+  document.body.appendChild(m);
+  const save = () => {
+    LS.set("pc_repo", $("#f_repo", m).value.trim() || DEF.repo);
+    const t = $("#f_tok", m).value.trim(); if (t) LS.set("pc_token", t);
+    LS.set("pc2_aklr", $("#f_aklr", m).value.trim() || DEF.aklr); LS.set("pc2_author", $("#f_auth", m).value.trim() || DEF.author);
+    const at = $("#f_atok", m).value.trim(); if (at) LS.set("pc2_aklr_token", at);
+    S.etag = {}; S.cache = {}; S.prs = null; S.dash = null;
+  };
+  $("#f_ok", m).onclick = () => { save(); m.remove(); if (!cfg.token || !cfg.repo) return settings("先填数据仓库和令牌。"); shell(); poll(true, true); };
+  $("#f_x", m).onclick = () => { m.remove(); if (!cfg.token) settings("先填令牌。"); };
+  $("#f_out", m).onclick = () => { LS.del("pc_token"); LS.del("pc2_aklr_token"); m.remove(); settings("令牌已清除。"); };
+  $("#f_test", m).onclick = async () => {
+    save(); const out = $("#chk", m); out.innerHTML = "检查中…"; const res = [];
+    try { const i = await gh(`/repos/${cfg.repo}/issues/1`); res.push(`✓ 能读对话（${i.comments} 条）`); } catch (e) { res.push("✕ 读对话：" + e.message); }
+    try { await gh(`/repos/${cfg.repo}/issues/${cfg.dash}`); res.push("✓ 能读看板"); } catch (e) { res.push("✕ 读看板：" + e.message); }
+    try { const d = await gql(`query{rateLimit{remaining limit}}`); res.push(`✓ GraphQL 可用（剩 ${d.rateLimit.remaining}/${d.rateLimit.limit}）`); } catch (e) { res.push("✕ GraphQL：" + e.message); }
+    try { await gh(`/repos/${cfg.aklr}/pulls?per_page=1`, { token:cfg.aklrToken }); res.push("✓ 能读 PR 仓库"); } catch (e) { res.push("✕ 读 PR 仓库：" + e.message); }
+    out.innerHTML = res.map(esc).join("<br>");
+  };
+}
+/* ---------- boot ---------- */
+function boot() {
+  if (!cfg.token || !cfg.repo) { $("#app").innerHTML = ""; return settings("欢迎。填数据仓库和一个能读写它 Issues 的 GitHub 令牌就能用。"); }
+  shell(); poll(true, true);
+  setInterval(() => { if (!document.hidden) poll(); }, 5000);
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) poll(true); });
+}
+boot();
+</script>
+</body>
+</html>
