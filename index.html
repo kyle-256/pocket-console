@@ -417,7 +417,10 @@ function renderDash() {
     // a SaFE job (source "SaFE", 12-11): status Running / Pending, no utilization or time left, no node while pending
     const safe = m.source === "SaFE";
     const st = m.status ? `<span class="chip ${m.status === "Running" ? "ok" : "warn"}">${esc(m.status === "Running" ? "运行中" : m.status === "Pending" ? "排队中" : m.status)}</span>` : "";
-    const util = m.util10 != null || m.util60 != null ? meter("10 分钟", m.util10) + meter("1 小时", m.util60) : "";
+    // utilization: sampled (util10 / util60), else SaFE's own 3-hour mean (util3h); util_note says what is missing
+    const util = (m.util10 != null || m.util60 != null ? meter("10 分钟", m.util10) + meter("1 小时", m.util60)
+      : m.util3h != null ? meter("近 3 小时", m.util3h) : "")
+      + (m.util_note ? `<div class="hint" style="margin:2px 0 0;${m.util3h == null && m.util10 == null ? "color:#fcd34d" : ""}">${esc(m.util_note)}</div>` : "");
     return `<div class="card"><div class="row"><span class="ttl">${esc(m.node || m.job || "—")}</span>${safe ? `<span class="chip vio">SaFE</span>` : ""}${m.owner ? `<span class="chip ac">${esc(m.owner)}</span>` : ""}<span style="flex:1"></span>${st}${fl}</div>
       ${m.task ? `<div class="task">${esc(m.task)}</div>` : ""}
       ${util}${g}
