@@ -250,7 +250,10 @@ async function gh(url, { token = cfg.token, method = "GET", body, cond = false }
   if (body) h["Content-Type"] = "application/json";
   const r = await fetch(full, { method, headers:h, body: body ? JSON.stringify(body) : undefined, cache:"no-store" });
   if (r.status === 304) return S.cache[full];
-  if (!r.ok) { const t = await r.text(); const e = new Error(r.status + " " + t.slice(0, 160)); e.status = r.status; throw e; }
+  if (!r.ok) { const t = await r.text(); let m = t; try { m = JSON.parse(t).message || t; } catch (_) {}
+    const e = new Error(r.status + " " + String(m).slice(0, 200)); e.status = r.status; e.anon = !token;
+    if (r.headers.get("X-RateLimit-Remaining") === "0") { e.limited = true; e.reset = +r.headers.get("X-RateLimit-Reset") || 0; }
+    throw e; }
   const j = r.status === 204 ? null : await r.json();
   if (cond) { const et = r.headers.get("ETag"); if (et) { S.etag[full] = et; S.cache[full] = j; } }
   return j;
@@ -261,6 +264,18 @@ async function gql(query, variables = {}) {
   const j = await r.json().catch(() => ({}));
   if (!r.ok || j.errors) { const e = new Error((r.ok ? "" : r.status + " ") + ((j.errors && j.errors[0] && j.errors[0].message) || j.message || "GraphQL 出错")); e.status = r.status; throw e; }
   return j.data;
+}
+// What the user can do about an error, in words: AMD's enterprise refuses fine-grained tokens of more than 90 days on its
+// organizations' resources (AKLR included, though public); an exhausted rate limit says when it comes back.
+const ENT90 = "令牌有效期超过 90 天，被 AMD 企业策略拒绝：到 GitHub 设置里把有效期改成 90 天以内（重新生成后在设置里重填）";
+function why(e) {
+  const m = String(e && e.message || e);
+  if (/forbids access via a fine-grained personal access tokens? if the token's lifetime is greater than/i.test(m)) return ENT90;
+  if (e && e.limited) {
+    const min = e.reset ? Math.max(1, Math.ceil((e.reset * 1000 - Date.now()) / 60000)) : null;
+    return (e.anon ? "匿名额度用完" : "API 额度用完") + (min ? `，约 ${min} 分钟后恢复` : "，稍后恢复");
+  }
+  return m;
 }
 /* ---------- markdown (escape first, then a small safe subset) ---------- */
 function inl(s) {
@@ -423,7 +438,7 @@ async function ghAklr(path, cond = false) {
   const tok = cfg.aklrToken;
   if (tok && S.prAnon !== true) {
     try { return await gh(`/repos/${cfg.aklr}${path}`, { token:tok, cond }); }
-    catch (e) { if (![401, 403, 404].includes(e.status)) throw e; S.prNotes.add(`REST 带令牌被拒（${e.status}），改用不带令牌`); S.prAnon = true; }
+    catch (e) { if (![401, 403, 404].includes(e.status)) throw e; S.prNotes.add(`REST 带令牌被拒：${why(e)}；改用不带令牌`); S.prAnon = true; }
   }
   return gh(`/repos/${cfg.aklr}${path}`, { token:"", cond });
 }
@@ -448,7 +463,7 @@ async function enrichREST(prs) {
         ghAklr(`/commits/${p.headSha}/check-runs?per_page=100`, true)]);
       p._mergeable = d.mergeable; p._mstate = d.mergeable_state;
       p._cop = (rv || []).some(r => isCop(r.user?.login)); p._ci = ciOf(ck?.check_runs || []);
-    } catch (e) { S.prNotes.add("补充 PR 信息失败：" + e.message); }
+    } catch (e) { S.prNotes.add("补充 PR 信息失败：" + why(e)); }
   };
   for (let i = 0; i < prs.length; i += 6) await Promise.all(prs.slice(i, i + 6).map(one));
 }
@@ -462,13 +477,13 @@ async function loadPRs() {
     const mine = nodes.filter(p => p && p.author?.login === cfg.author);
     if (mine.length) { S.prs = mine.sort((a, b) => b.number - a.number); S.prSrc = "GraphQL"; S.prErr = ""; return; }
     errs.push("GraphQL 返回 0 个，用 REST 核对");
-  } catch (e) { errs.push("GraphQL：" + e.message); }
+  } catch (e) { errs.push("GraphQL：" + why(e)); }
   try {
     const prs = await restPRs();
     await enrichREST(prs);
     S.prs = prs.sort((a, b) => b.number - a.number); S.prSrc = S.prAnon ? "REST（不带令牌，每小时 60 次）" : "REST（带令牌）"; S.prErr = "";
     errs.forEach(x => S.prNotes.add(x));
-  } catch (e) { errs.push("REST：" + e.message); S.prErr = errs.join("；"); if (!S.prs) S.prs = null; }
+  } catch (e) { errs.push("REST：" + why(e)); S.prErr = errs.join("；"); if (!S.prs) S.prs = null; }
 }
 const isCop = l => /copilot/i.test(l || "");
 function prFacts(p) {
@@ -515,13 +530,13 @@ async function openPR(n) {
   S.prSel = n; $("#prw")?.classList.add("detail"); renderPRs(); renderPD();
   const [o, r] = cfg.aklr.split("/");
   try { const d = await gql(PRD, { o, r, n }); if (!d.repository?.pullRequest) throw new Error("GraphQL 没有返回这个 PR"); S.prDetail[n] = d.repository.pullRequest; }
-  catch (e) { try { S.prDetail[n] = await prDetailREST(n); } catch (e2) { S.prDetail[n] = { err:"GraphQL：" + e.message + "；REST：" + e2.message }; } }
+  catch (e) { try { S.prDetail[n] = await prDetailREST(n); } catch (e2) { S.prDetail[n] = { err:"GraphQL：" + why(e) + "；REST：" + why(e2) }; } }
   renderPD();
   try {
     let files = [], page = 1;
     while (page <= 10) { const f = await ghAklr(`/pulls/${n}/files?per_page=100&page=${page}`); files = files.concat(f); if (f.length < 100) break; page++; }
     S.files[n] = files;
-  } catch (e) { S.files[n] = { err:e.message }; }
+  } catch (e) { S.files[n] = { err:why(e) }; }
   renderPD();
 }
 async function prDetailREST(n) {
@@ -657,7 +672,7 @@ async function poll(now = false, all = false) {
   } catch (e) {
     syncState("bad", e.status === 401 ? "令牌无效" : "同步失败");
     if (e.status === 401) { polling = false; return settings("令牌无效或过期，请重新填写。"); }
-    if (now) toast("同步失败：" + e.message);
+    if (now) toast("同步失败：" + why(e));
   }
   polling = false;
 }
@@ -669,7 +684,8 @@ function settings(msg) {
     <div class="fld"><label>令牌（这个仓库的 Issues 读写；fine-grained 令牌对公开仓库自带只读，PR 面板也用它）</label><input id="f_tok" type="password" placeholder="${cfg.token ? "已保存，留空不改" : "github_pat_…"}" autocomplete="off"></div>
     <div class="fld"><label>PR 仓库 / 作者</label><input id="f_aklr" value="${esc(cfg.aklr)}" autocomplete="off" style="margin-bottom:6px"><input id="f_auth" value="${esc(cfg.author)}" autocomplete="off"></div>
     <div class="fld"><label>PR 用的单独令牌（可选，留空用上面那个）</label><input id="f_atok" type="password" placeholder="${LS.get("pc2_aklr_token") ? "已保存，留空不改" : "可不填"}" autocomplete="off"></div>
-    <div class="hint">令牌只存在这台设备的浏览器里，不会发到 GitHub 以外的任何地方。手机丢了就去 GitHub 撤销令牌。</div>
+    <div class="hint">令牌只存在这台设备的浏览器里，不会发到 GitHub 以外的任何地方。手机丢了就去 GitHub 撤销令牌。<br>
+      ⚠ fine-grained 令牌的有效期必须 ≤ 90 天，否则 AMD 企业策略不让它读 AKLR（公开的也不行）；过期前要重新生成，生成后回到这里重填。</div>
     <div class="chk" id="chk"></div>
     <div class="btns"><button class="pbtn" id="f_ok">保存</button><button class="gbtn" id="f_test">检查连接</button><button class="gbtn" id="f_x">关闭</button><span style="flex:1"></span><button class="rbtn" id="f_out">清除令牌</button></div></div>`;
   document.body.appendChild(m);
@@ -685,10 +701,12 @@ function settings(msg) {
   $("#f_out", m).onclick = () => { LS.del("pc_token"); LS.del("pc2_aklr_token"); m.remove(); settings("令牌已清除。"); };
   $("#f_test", m).onclick = async () => {
     save(); const out = $("#chk", m); out.innerHTML = "检查中…"; const res = [];
-    try { const i = await gh(`/repos/${cfg.repo}/issues/1`); res.push(`✓ 能读对话（${i.comments} 条）`); } catch (e) { res.push("✕ 读对话：" + e.message); }
-    try { await gh(`/repos/${cfg.repo}/issues/${cfg.dash}`); res.push("✓ 能读看板"); } catch (e) { res.push("✕ 读看板：" + e.message); }
-    try { const d = await gql(`query{rateLimit{remaining limit}}`); res.push(`✓ GraphQL 可用（剩 ${d.rateLimit.remaining}/${d.rateLimit.limit}）`); } catch (e) { res.push("✕ GraphQL：" + e.message); }
-    try { await gh(`/repos/${cfg.aklr}/pulls?per_page=1`, { token:cfg.aklrToken }); res.push("✓ 能读 PR 仓库"); } catch (e) { res.push("✕ 读 PR 仓库：" + e.message); }
+    try { const i = await gh(`/repos/${cfg.repo}/issues/1`); res.push(`✓ 能读对话（${i.comments} 条）`); } catch (e) { res.push("✕ 读对话：" + why(e)); }
+    try { await gh(`/repos/${cfg.repo}/issues/${cfg.dash}`); res.push("✓ 能读看板"); } catch (e) { res.push("✕ 读看板：" + why(e)); }
+    const [o, r] = cfg.aklr.split("/");
+    try { const d = await gql(`query($o:String!,$r:String!){repository(owner:$o,name:$r){pullRequests(states:OPEN){totalCount}} rateLimit{remaining limit}}`, { o, r });
+      res.push(`✓ GraphQL 能读 PR 仓库（开着 ${d.repository.pullRequests.totalCount} 个；额度剩 ${d.rateLimit.remaining}/${d.rateLimit.limit}）`); } catch (e) { res.push("✕ GraphQL 读 PR 仓库：" + why(e)); }
+    try { await gh(`/repos/${cfg.aklr}/pulls?per_page=1`, { token:cfg.aklrToken }); res.push("✓ REST 能读 PR 仓库"); } catch (e) { res.push("✕ REST 读 PR 仓库：" + why(e)); }
     out.innerHTML = res.map(esc).join("<br>");
   };
 }
