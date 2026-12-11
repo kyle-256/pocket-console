@@ -218,7 +218,7 @@ const cfg = {
 const S = {
   tab: LS.get("pc2_tab", "chat"), sess: LS.get("pc2_sess", "管理者"),
   sessions: SESSIONS0.slice(), msgs: {}, pages: {}, total: {}, seen: JSON.parse(LS.get("pc2_seen", "{}")),
-  dash: null, dashErr: "", prs: null, prErr: "", prFilter: "all", prSel: null, prDetail: {}, files: {}, open: {},
+  dash: null, dashErr: "", prs: null, prErr: "", prSrc: "", prNotes: new Set(), prAnon: null, prFilter: "all", prSel: null, prDetail: {}, files: {}, open: {},
   ok: true, busy: false, last: 0, etag: {}, cache: {}, sending: false, pending: [],
 };
 /* ---------- utils ---------- */
@@ -404,8 +404,8 @@ function renderDash() {
   el.querySelectorAll("[data-go]").forEach(c => c.onclick = () => { S.sess = c.dataset.go; LS.set("pc2_sess", S.sess); setTab("chat"); });
 }
 /* ---------- PRs ---------- */
-const PRQ = `query($q:String!){search(query:$q,type:ISSUE,first:80){nodes{... on PullRequest{
-  number title url isDraft mergeable updatedAt headRefName baseRefName additions deletions changedFiles
+const PRQ = `query($o:String!,$r:String!){repository(owner:$o,name:$r){pullRequests(states:OPEN,first:100,orderBy:{field:UPDATED_AT,direction:DESC}){nodes{
+  number title url isDraft mergeable updatedAt headRefName baseRefName additions deletions changedFiles author{login}
   labels(first:15){nodes{name color}} reviews(first:60){nodes{author{login} state}}
   reviewRequests(first:10){nodes{requestedReviewer{... on Bot{login} ... on User{login}}}}
   reviewThreads(first:100){nodes{isResolved}}
@@ -416,14 +416,64 @@ const PRD = `query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){p
   commits(last:1){nodes{commit{oid statusCheckRollup{state contexts(first:80){nodes{
     ... on CheckRun{__typename name status conclusion detailsUrl checkSuite{workflowRun{workflow{name}}}}
     ... on StatusContext{__typename context state targetUrl}}}}}}}}}}`;
+// The PR list, by the first of three ways that works: GraphQL on the repository with the token; REST with the token;
+// REST without one (a public repository: 60 requests an hour an address). A fine-grained token's search sees only the
+// repositories it was given, so nothing here searches. An empty answer is checked against the next way before it shows.
+async function ghAklr(path, cond = false) {
+  const tok = cfg.aklrToken;
+  if (tok && S.prAnon !== true) {
+    try { return await gh(`/repos/${cfg.aklr}${path}`, { token:tok, cond }); }
+    catch (e) { if (![401, 403, 404].includes(e.status)) throw e; S.prNotes.add(`REST 带令牌被拒（${e.status}），改用不带令牌`); S.prAnon = true; }
+  }
+  return gh(`/repos/${cfg.aklr}${path}`, { token:"", cond });
+}
+async function restPRs() {
+  let all = [], page = 1;
+  while (page <= 5) { const a = await ghAklr(`/pulls?state=open&per_page=100&page=${page}`, true) || []; all = all.concat(a); if (a.length < 100) break; page++; }
+  return all.filter(p => p.user?.login === cfg.author).map(p => ({ number:p.number, title:p.title, url:p.html_url, isDraft:p.draft,
+    updatedAt:p.updated_at, headRefName:p.head?.ref, baseRefName:p.base?.ref, headSha:p.head?.sha, labels:{ nodes:(p.labels || []).map(l => ({ name:l.name })) }, _rest:true }));
+}
+function ciOf(runs) {
+  if (!runs.length) return null;
+  if (runs.some(r => ["failure", "timed_out", "action_required", "startup_failure"].includes(r.conclusion))) return "FAILURE";
+  if (runs.some(r => r.status !== "completed")) return "PENDING";
+  return "SUCCESS";
+}
+async function enrichREST(prs) {
+  // with a token only: three requests a PR (conditional, so a 304 costs nothing); without one the hourly 60 would not last
+  if (S.prAnon) return;
+  const one = async p => {
+    try {
+      const [d, rv, ck] = await Promise.all([ghAklr(`/pulls/${p.number}`, true), ghAklr(`/pulls/${p.number}/reviews?per_page=100`, true),
+        ghAklr(`/commits/${p.headSha}/check-runs?per_page=100`, true)]);
+      p._mergeable = d.mergeable; p._mstate = d.mergeable_state;
+      p._cop = (rv || []).some(r => isCop(r.user?.login)); p._ci = ciOf(ck?.check_runs || []);
+    } catch (e) { S.prNotes.add("补充 PR 信息失败：" + e.message); }
+  };
+  for (let i = 0; i < prs.length; i += 6) await Promise.all(prs.slice(i, i + 6).map(one));
+}
 async function loadPRs() {
+  S.prNotes = new Set(); const errs = [];
+  const [o, r] = cfg.aklr.split("/");
   try {
-    const d = await gql(PRQ, { q:`repo:${cfg.aklr} is:pr is:open author:${cfg.author}` });
-    S.prs = d.search.nodes.filter(Boolean).sort((a, b) => b.number - a.number); S.prErr = "";
-  } catch (e) { S.prErr = e.message; }
+    const d = await gql(PRQ, { o, r });
+    const nodes = d.repository?.pullRequests?.nodes;
+    if (!nodes) throw new Error("GraphQL 没有返回这个仓库（令牌可能读不到它）");
+    const mine = nodes.filter(p => p && p.author?.login === cfg.author);
+    if (mine.length) { S.prs = mine.sort((a, b) => b.number - a.number); S.prSrc = "GraphQL"; S.prErr = ""; return; }
+    errs.push("GraphQL 返回 0 个，用 REST 核对");
+  } catch (e) { errs.push("GraphQL：" + e.message); }
+  try {
+    const prs = await restPRs();
+    await enrichREST(prs);
+    S.prs = prs.sort((a, b) => b.number - a.number); S.prSrc = S.prAnon ? "REST（不带令牌，每小时 60 次）" : "REST（带令牌）"; S.prErr = "";
+    errs.forEach(x => S.prNotes.add(x));
+  } catch (e) { errs.push("REST：" + e.message); S.prErr = errs.join("；"); if (!S.prs) S.prs = null; }
 }
 const isCop = l => /copilot/i.test(l || "");
 function prFacts(p) {
+  if (p._rest) return { labels:(p.labels?.nodes || []).map(l => l.name), cop:p._cop ?? null, copReq:false, unres:null,
+    ci:p._ci ?? null, conflict:p._mstate === "dirty", rest:true };
   const labels = (p.labels?.nodes || []).map(l => l.name);
   const cop = (p.reviews?.nodes || []).some(r => isCop(r.author?.login));
   const copReq = (p.reviewRequests?.nodes || []).some(r => isCop(r.requestedReviewer?.login));
@@ -437,7 +487,7 @@ function prChips(p, f) {
   c.push(p.isDraft ? `<span class="chip">draft</span>` : `<span class="chip ac">ready</span>`);
   if (f.ci) { const [k, t] = CI[f.ci] || ["", f.ci]; c.push(`<span class="chip ${k}">${t}</span>`); }
   if (f.labels.includes("ci:gpu")) c.push(`<span class="chip vio">ci:gpu</span>`);
-  c.push(f.cop ? `<span class="chip ok">Copilot 已评</span>` : f.copReq ? `<span class="chip run">Copilot 评审中</span>` : `<span class="chip">Copilot 未评</span>`);
+  c.push(f.cop === null ? `<span class="chip">Copilot ?</span>` : f.cop ? `<span class="chip ok">Copilot 已评</span>` : f.copReq ? `<span class="chip run">Copilot 评审中</span>` : `<span class="chip">Copilot 未评</span>`);
   if (f.unres) c.push(`<span class="chip warn">未解决 ${f.unres}</span>`);
   if (f.conflict) c.push(`<span class="chip bad">冲突</span>`);
   for (const l of f.labels) if (l !== "ci:gpu") c.push(`<span class="chip">${esc(l)}</span>`);
@@ -448,13 +498,15 @@ const PF = { all:["全部", () => true], ready:["ready", p => !p.isDraft], draft
 function renderPRs() {
   const el = $("#plist"); if (!el) return;
   if (!S.prs) { el.innerHTML = `<div class="empty">${S.prErr ? "PR 读取失败：" + esc(S.prErr) : "加载中…"}</div>`; return; }
+  const notes = [...(S.prNotes || [])].concat(S.prErr ? ["本次刷新失败，显示的是上一次的结果：" + S.prErr] : []);
   const rows = S.prs.map(p => [p, prFacts(p)]);
   const fl = Object.entries(PF).map(([k, [t, fn]]) => `<button class="fbtn ${S.prFilter === k ? "on" : ""}" data-f="${k}">${t} ${rows.filter(([p, f]) => fn(p, f)).length}</button>`).join("");
   const list = rows.filter(([p, f]) => PF[S.prFilter][1](p, f)).map(([p, f]) =>
     `<div class="card click pr ${S.prSel === p.number ? "sel" : ""}" data-n="${p.number}" style="${S.prSel === p.number ? "border-color:var(--ac)" : ""}">
       <div class="row"><span class="num">＃${p.number}</span><span style="flex:1"></span><span class="sub" style="font-size:11.5px;color:var(--dim)">${esc(ago(p.updatedAt))}</span></div>
       <div class="pt">${esc(p.title)}</div><div class="chips">${prChips(p, f)}</div></div>`).join("");
-  el.innerHTML = `<div class="sec"><h2>PR</h2><span class="sub">${esc(cfg.author)} 在 ${esc(cfg.aklr)} 开着的 ${S.prs.length} 个</span></div>
+  el.innerHTML = `<div class="sec"><h2>PR</h2><span class="sub">${esc(cfg.author)} 在 ${esc(cfg.aklr)} 开着的 ${S.prs.length} 个 · ${esc(S.prSrc || "")}</span></div>
+    ${notes.length ? `<div class="hint" style="margin:-4px 2px 8px">${notes.map(esc).join("<br>")}</div>` : ""}
     <div class="filters">${fl}</div>${list || '<div class="empty">没有符合的 PR</div>'}`;
   el.querySelectorAll("[data-f]").forEach(b => b.onclick = () => { S.prFilter = b.dataset.f; renderPRs(); });
   el.querySelectorAll("[data-n]").forEach(c => c.onclick = () => openPR(+c.dataset.n));
@@ -462,14 +514,26 @@ function renderPRs() {
 async function openPR(n) {
   S.prSel = n; $("#prw")?.classList.add("detail"); renderPRs(); renderPD();
   const [o, r] = cfg.aklr.split("/");
-  try { const d = await gql(PRD, { o, r, n }); S.prDetail[n] = d.repository.pullRequest; } catch (e) { S.prDetail[n] = { err:e.message }; }
+  try { const d = await gql(PRD, { o, r, n }); if (!d.repository?.pullRequest) throw new Error("GraphQL 没有返回这个 PR"); S.prDetail[n] = d.repository.pullRequest; }
+  catch (e) { try { S.prDetail[n] = await prDetailREST(n); } catch (e2) { S.prDetail[n] = { err:"GraphQL：" + e.message + "；REST：" + e2.message }; } }
   renderPD();
   try {
     let files = [], page = 1;
-    while (page <= 10) { const f = await gh(`/repos/${cfg.aklr}/pulls/${n}/files?per_page=100&page=${page}`, { token:cfg.aklrToken }); files = files.concat(f); if (f.length < 100) break; page++; }
+    while (page <= 10) { const f = await ghAklr(`/pulls/${n}/files?per_page=100&page=${page}`); files = files.concat(f); if (f.length < 100) break; page++; }
     S.files[n] = files;
   } catch (e) { S.files[n] = { err:e.message }; }
   renderPD();
+}
+async function prDetailREST(n) {
+  const p = await ghAklr(`/pulls/${n}`);
+  const [runs, st] = await Promise.all([ghAklr(`/commits/${p.head.sha}/check-runs?per_page=100`).catch(() => ({ check_runs:[] })),
+    ghAklr(`/commits/${p.head.sha}/status`).catch(() => null)]);
+  const ctx = (runs.check_runs || []).map(c => ({ __typename:"CheckRun", name:c.name, status:String(c.status || "").toUpperCase(),
+    conclusion:String(c.conclusion || "").toUpperCase(), detailsUrl:c.details_url, checkSuite:null }))
+    .concat((st?.statuses || []).map(x => ({ __typename:"StatusContext", context:x.context, state:String(x.state || "").toUpperCase(), targetUrl:x.target_url })));
+  return { number:p.number, title:p.title, url:p.html_url, isDraft:p.draft, headRefName:p.head.ref, headRefOid:p.head.sha, baseRefName:p.base.ref,
+    mergeable:p.mergeable === true ? "MERGEABLE" : p.mergeable === false ? "CONFLICTING" : "UNKNOWN", mergeStateStatus:String(p.mergeable_state || "").toUpperCase(),
+    updatedAt:p.updated_at, reviewThreads:null, commits:{ nodes:[{ commit:{ statusCheckRollup:{ contexts:{ nodes:ctx } } } }] }, _rest:true };
 }
 function ckRow(c) {
   let name, st, url;
@@ -517,7 +581,8 @@ function renderPD() {
     const cks = ctx.map(ckRow).sort((x, y) => x.rank - y.rank);
     h += `<div class="sec" style="margin-top:14px"><h2>CI</h2><span class="sub">${cks.length} 项</span></div><div class="card checks">${cks.map(c => c.html).join("") || '<div class="empty">没有检查</div>'}</div>`;
     const th = (d.reviewThreads?.nodes || []).filter(t => !t.isResolved);
-    h += `<div class="sec" style="margin-top:14px"><h2>未解决的评审</h2><span class="sub">${th.length} 条</span></div>` +
+    if (!d.reviewThreads) h += `<div class="sec" style="margin-top:14px"><h2>未解决的评审</h2></div><div class="empty">当前令牌读不到评审 thread 的状态（要 GraphQL），<a href="${web}" target="_blank" rel="noopener noreferrer">去 GitHub 看</a></div>`;
+    else h += `<div class="sec" style="margin-top:14px"><h2>未解决的评审</h2><span class="sub">${th.length} 条</span></div>` +
       (th.map(t => { const c = t.comments?.nodes?.[0] || {}; return `<div class="thread"><div class="path">${esc(t.path || "")}${t.line ? ":" + t.line : ""}${t.isOutdated ? " · 已过时" : ""} · ${esc(c.author?.login || "")}</div><div class="md">${md((c.body || "").slice(0, 1500))}</div>${c.url ? `<div style="margin-top:4px"><a href="${esc(c.url)}" target="_blank" rel="noopener noreferrer">去 GitHub 回复</a></div>` : ""}</div>`; }).join("") || '<div class="empty">没有</div>');
   }
   if (files && !files.err) {
@@ -586,7 +651,7 @@ async function poll(now = false, all = false) {
     const cur = curSess();
     await loadIssue(cur.issue); if (S.tab === "chat") { renderMsgs(); markSeen(cur); }
     if (all || tick % 6 === 1) for (const s of S.sessions) if (s.issue !== cur.issue) { try { await loadIssue(s.issue); } catch (e) {} }
-    if (S.tab === "pr" && (all || !S.prs || tick % 12 === 1)) { await loadPRs(); renderPRs(); if (S.prSel && all) openPR(S.prSel); }
+    if (S.tab === "pr" && (all || !S.prs || tick % (S.prAnon ? 60 : 12) === 1)) { await loadPRs(); renderPRs(); if (S.prSel && all) openPR(S.prSel); }
     renderBadges();
     S.last = Date.now(); syncState("ok", fmtT(new Date().toISOString()));
   } catch (e) {
@@ -613,7 +678,7 @@ function settings(msg) {
     const t = $("#f_tok", m).value.trim(); if (t) LS.set("pc_token", t);
     LS.set("pc2_aklr", $("#f_aklr", m).value.trim() || DEF.aklr); LS.set("pc2_author", $("#f_auth", m).value.trim() || DEF.author);
     const at = $("#f_atok", m).value.trim(); if (at) LS.set("pc2_aklr_token", at);
-    S.etag = {}; S.cache = {}; S.prs = null; S.dash = null;
+    S.etag = {}; S.cache = {}; S.prs = null; S.dash = null; S.prAnon = null;
   };
   $("#f_ok", m).onclick = () => { save(); m.remove(); if (!cfg.token || !cfg.repo) return settings("先填数据仓库和令牌。"); shell(); poll(true, true); };
   $("#f_x", m).onclick = () => { m.remove(); if (!cfg.token) settings("先填令牌。"); };
