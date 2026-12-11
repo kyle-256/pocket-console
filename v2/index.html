@@ -242,13 +242,21 @@ const ICON = {
   pr:'<svg viewBox="0 0 24 24"><circle cx="6" cy="5.5" r="2.5"/><circle cx="6" cy="18.5" r="2.5"/><circle cx="18" cy="18.5" r="2.5"/><path d="M6 8v8M18 16V9a3 3 0 0 0-3-3h-4M13 3.5 10.5 6 13 8.5"/></svg>',
 };
 /* ---------- GitHub API ---------- */
+// A request that has not answered in 15 s is abandoned: on a phone a connection dropped while the screen was off can
+// leave a fetch pending for ever, and the poll waiting on it.
+async function fetchT(url, opt, ms = 15000) {
+  const ac = new AbortController(); const t = setTimeout(() => ac.abort(), ms);
+  try { return await fetch(url, { ...opt, signal:ac.signal }); }
+  catch (e) { if (e.name === "AbortError") { const x = new Error("请求超时（15 秒）"); x.status = 0; throw x; } throw e; }
+  finally { clearTimeout(t); }
+}
 async function gh(url, { token = cfg.token, method = "GET", body, cond = false } = {}) {
   const full = url.startsWith("http") ? url : "https://api.github.com" + url;
   const h = { "Accept":"application/vnd.github+json", "X-GitHub-Api-Version":"2022-11-28" };
   if (token) h.Authorization = "Bearer " + token;
   if (cond && S.etag[full]) h["If-None-Match"] = S.etag[full];
   if (body) h["Content-Type"] = "application/json";
-  const r = await fetch(full, { method, headers:h, body: body ? JSON.stringify(body) : undefined, cache:"no-store" });
+  const r = await fetchT(full, { method, headers:h, body: body ? JSON.stringify(body) : undefined, cache:"no-store" });
   if (r.status === 304) return S.cache[full];
   if (!r.ok) { const t = await r.text(); let m = t; try { m = JSON.parse(t).message || t; } catch (_) {}
     const e = new Error(r.status + " " + String(m).slice(0, 200)); e.status = r.status; e.anon = !token;
@@ -259,7 +267,7 @@ async function gh(url, { token = cfg.token, method = "GET", body, cond = false }
   return j;
 }
 async function gql(query, variables = {}) {
-  const r = await fetch("https://api.github.com/graphql", { method:"POST", cache:"no-store",
+  const r = await fetchT("https://api.github.com/graphql", { method:"POST", cache:"no-store",
     headers:{ "Authorization":"Bearer " + cfg.aklrToken, "Content-Type":"application/json" }, body:JSON.stringify({ query, variables }) });
   const j = await r.json().catch(() => ({}));
   if (!r.ok || j.errors) { const e = new Error((r.ok ? "" : r.status + " ") + ((j.errors && j.errors[0] && j.errors[0].message) || j.message || "GraphQL 出错")); e.status = r.status; throw e; }
@@ -385,10 +393,10 @@ async function loadDash() {
   try {
     const iss = await gh(`/repos/${cfg.repo}/issues/${cfg.dash}`, { cond:true });
     const j = JSON.parse((iss.body || "").trim().replace(/^```(json)?|```$/g, ""));
-    S.dash = j; S.dashErr = "";
+    S.dash = j; S.dashErr = ""; S.dashAt = Date.now();
     if (Array.isArray(j.sessions) && j.sessions.length)
       S.sessions = j.sessions.filter(x => x && x.name && x.issue).map(x => ({ ...x }));
-  } catch (e) { S.dashErr = e.message; }
+  } catch (e) { S.dashErr = why(e); }
 }
 const uColor = u => u == null ? "var(--dim2)" : u >= 70 ? "var(--ok)" : u >= 30 ? "var(--warn)" : "var(--bad)";
 function meter(lb, v) {
@@ -412,7 +420,16 @@ function renderDash() {
       <div class="foot">${m.job ? `<span class="mono">${esc(m.job)}</span>` : ""}${m.partition ? `<span>${esc(m.partition)}</span>` : ""}${m.left ? `<span>剩 ${esc(m.left)}</span>` : ""}${m.ends ? `<span>到 ${esc(new Date(m.ends).toLocaleString("zh-CN", { ...tz, month:"2-digit", day:"2-digit", hour:"2-digit", minute:"2-digit" }))}</span>` : ""}</div></div>`; }).join("");
   const q = (d.queue || []).map(x => `<div class="card"><div class="row"><span class="mono">${esc(x.job)}</span><span class="ttl" style="font-size:14px">${esc(x.name || "")}</span><span style="flex:1"></span><span class="chip warn">${esc(x.reason || "排队")}</span></div>${x.since ? `<div class="foot"><span>提交 ${esc(x.since)}</span></div>` : ""}</div>`).join("");
   const notes = (d.notes || []).filter(Boolean).map(n => `<div class="card"><div class="md">${md(n)}</div></div>`).join("");
-  el.innerHTML = `<div class="sec"><h2>会话</h2><span class="sub">更新于 ${esc(d.t ? ago(d.t) : "—")}</span></div><div class="grid ss">${ses || '<div class="empty">暂无</div>'}</div>
+  const dt = d.t ? new Date(d.t) : null, age = dt && !isNaN(dt) ? (Date.now() - dt.getTime()) / 1000 : null;
+  const stale = age == null || age > 180;
+  const stamp = dt && !isNaN(dt) ? dt.toLocaleTimeString("zh-CN", { ...tz, hour:"2-digit", minute:"2-digit", second:"2-digit" }) : "—";
+  el.innerHTML = `<div class="card" style="margin-bottom:14px;${stale ? "border-color:rgba(239,68,68,.6);background:rgba(239,68,68,.08)" : ""}">
+      <div class="row"><span class="dot ${stale ? "bad" : "ok"}"></span><span>数据时间 <b class="mono" style="font-size:14px">${esc(stamp)}</b>（每分钟更新）</span>
+      <span style="flex:1"></span><span class="sub" style="font-size:12px;color:${stale ? "#fca5a5" : "var(--dim)"}">${age == null ? "" : esc(ago(d.t))}</span></div>
+      ${stale && age != null ? `<div class="hint" style="color:#fca5a5;margin-top:4px">超过 3 分钟没更新：开发机上的看板推送可能停了</div>` : ""}
+      ${S.dashErr ? `<div class="hint" style="color:#fca5a5;margin-top:4px">上次拉取失败：${esc(S.dashErr)}（显示的是之前拿到的数据）</div>` : ""}
+      ${S.dashAt ? `<div class="hint" style="margin-top:2px">页面上次拉到：${esc(new Date(S.dashAt).toLocaleTimeString("zh-CN", { ...tz, hour:"2-digit", minute:"2-digit", second:"2-digit" }))}</div>` : ""}</div>
+    <div class="sec"><h2>会话</h2></div><div class="grid ss">${ses || '<div class="empty">暂无</div>'}</div>
     <div class="sec"><h2>机器</h2><span class="sub">${(d.machines || []).length} 台</span></div><div class="grid">${mach || '<div class="empty">暂无机器</div>'}</div>
     ${q ? `<div class="sec"><h2>排队</h2><span class="sub">${(d.queue || []).length} 个</span></div><div class="grid">${q}</div>` : ""}
     ${notes ? `<div class="sec"><h2>备注</h2></div><div class="grid">${notes}</div>` : ""}`;
@@ -657,9 +674,10 @@ function shell() {
 }
 function syncState(kind, text) { const d = $("#sdot"), t = $("#stxt"); if (!d) return; d.className = "dot " + kind; t.textContent = text; }
 /* ---------- polling ---------- */
-let tick = 0, polling = false;
+let tick = 0, polling = false, pollAt = 0;
 async function poll(now = false, all = false) {
-  if (polling) return; polling = true; tick++;
+  if (polling && Date.now() - pollAt < 45000) return;
+  polling = true; pollAt = Date.now(); tick++;
   syncState("busy", "同步中");
   try {
     if (all || tick % 3 === 1 || S.tab === "dash" || !S.dash) { await loadDash(); if (S.tab === "dash") renderDash(); }
@@ -670,6 +688,7 @@ async function poll(now = false, all = false) {
     renderBadges();
     S.last = Date.now(); syncState("ok", fmtT(new Date().toISOString()));
   } catch (e) {
+    if (S.tab === "dash") renderDash();
     syncState("bad", e.status === 401 ? "令牌无效" : "同步失败");
     if (e.status === 401) { polling = false; return settings("令牌无效或过期，请重新填写。"); }
     if (now) toast("同步失败：" + why(e));
@@ -716,6 +735,8 @@ function boot() {
   shell(); poll(true, true);
   setInterval(() => { if (!document.hidden) poll(); }, 5000);
   document.addEventListener("visibilitychange", () => { if (!document.hidden) poll(true); });
+  window.addEventListener("pageshow", () => poll(true));   // a page restored from the back-forward cache
+  window.addEventListener("online", () => poll(true));     // the phone's network back
 }
 boot();
 </script>
