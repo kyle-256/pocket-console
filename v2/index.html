@@ -197,6 +197,10 @@ const SESSIONS0 = [
   { name:"inference3", issue:24 }, { name:"inference4", issue:25 },
 ];
 const TAGS = () => S.sessions.map(s => "【" + s.name + "】");
+// sent with every message the page posts: the relay forwards only comments that carry it (a guard against a
+// session posting into another session's issue by mistake, not against a forgery: every comment is the same account)
+const MARK = "<!--pc-user-->";
+const unmark = b => String(b || "").split(MARK).join("").trim();
 const LS = {
   get: (k, d="") => localStorage.getItem(k) ?? d,
   set: (k, v) => localStorage.setItem(k, v),
@@ -300,7 +304,7 @@ function md(src) {
 }
 /* ---------- chat ---------- */
 function split(body) {
-  const b = (body || "").trim();
+  const b = unmark(body);
   for (const s of S.sessions) { const t = "【" + s.name + "】"; if (b.startsWith(t)) return { who:s.name, text:b.slice(t.length).trim() }; }
   return { who:null, text:b };
 }
@@ -356,7 +360,7 @@ async function send() {
   const ta = $("#in"); const t = ta.value.trim(); if (!t || S.sending) return;
   const s = curSess(); S.sending = true; $("#send").disabled = true;
   const p = { issue:s.issue, text:t }; S.pending.push(p); ta.value = ""; autosize(ta); renderMsgs();
-  try { await gh(`/repos/${cfg.repo}/issues/${s.issue}/comments`, { method:"POST", body:{ body:t } }); S.pending = S.pending.filter(x => x !== p); await loadIssue(s.issue); }
+  try { await gh(`/repos/${cfg.repo}/issues/${s.issue}/comments`, { method:"POST", body:{ body:t + "\n\n" + MARK } }); S.pending = S.pending.filter(x => x !== p); await loadIssue(s.issue); }
   catch (e) { S.pending = S.pending.filter(x => x !== p); ta.value = t; toast("发送失败：" + e.message); }
   S.sending = false; $("#send") && ($("#send").disabled = false); renderMsgs(); renderBadges();
 }
