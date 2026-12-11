@@ -414,9 +414,13 @@ function renderDash() {
   const mach = (d.machines || []).map(m => {
     const fl = (m.flags || []).map(f => `<span class="chip ${f === "LOW" ? "bad" : "warn"}">${f === "LOW" ? "利用率低" : f === "STALE" ? "采样旧" : esc(f)}</span>`).join("");
     const g = (m.gpus || []).length ? `<div class="gpus">${m.gpus.map(x => `<div class="gpu" title="GPU${x.i} ${x.util ?? "—"}% ${esc(x.lock || "")} ${esc(x.purpose || "")}"><div class="f" style="height:${Math.max(0, Math.min(100, x.util || 0))}%;background:${uColor(x.util)}"></div><span>${x.i}${x.lock ? "·" + esc(String(x.lock).replace(/^inference/, "i")) : ""}</span></div>`).join("")}</div>` : "";
-    return `<div class="card"><div class="row"><span class="ttl">${esc(m.node)}</span>${m.owner ? `<span class="chip ac">${esc(m.owner)}</span>` : ""}<span style="flex:1"></span>${fl}</div>
+    // a SaFE job (source "SaFE", 12-11): status Running / Pending, no utilization or time left, no node while pending
+    const safe = m.source === "SaFE";
+    const st = m.status ? `<span class="chip ${m.status === "Running" ? "ok" : "warn"}">${esc(m.status === "Running" ? "运行中" : m.status === "Pending" ? "排队中" : m.status)}</span>` : "";
+    const util = m.util10 != null || m.util60 != null ? meter("10 分钟", m.util10) + meter("1 小时", m.util60) : "";
+    return `<div class="card"><div class="row"><span class="ttl">${esc(m.node || m.job || "—")}</span>${safe ? `<span class="chip vio">SaFE</span>` : ""}${m.owner ? `<span class="chip ac">${esc(m.owner)}</span>` : ""}<span style="flex:1"></span>${st}${fl}</div>
       ${m.task ? `<div class="task">${esc(m.task)}</div>` : ""}
-      ${meter("10 分钟", m.util10)}${meter("1 小时", m.util60)}${g}
+      ${util}${g}
       <div class="foot">${m.job ? `<span class="mono">${esc(m.job)}</span>` : ""}${m.partition ? `<span>${esc(m.partition)}</span>` : ""}${m.left ? `<span>剩 ${esc(m.left)}</span>` : ""}${m.ends ? `<span>到 ${esc(new Date(m.ends).toLocaleString("zh-CN", { ...tz, month:"2-digit", day:"2-digit", hour:"2-digit", minute:"2-digit" }))}</span>` : ""}</div></div>`; }).join("");
   const q = (d.queue || []).map(x => `<div class="card"><div class="row"><span class="mono">${esc(x.job)}</span><span class="ttl" style="font-size:14px">${esc(x.name || "")}</span><span style="flex:1"></span><span class="chip warn">${esc(x.reason || "排队")}</span></div>${x.since ? `<div class="foot"><span>提交 ${esc(x.since)}</span></div>` : ""}</div>`).join("");
   const notes = (d.notes || []).filter(Boolean).map(n => `<div class="card"><div class="md">${md(n)}</div></div>`).join("");
